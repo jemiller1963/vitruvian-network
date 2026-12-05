@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge'
 
 interface TaskCardProps {
   task: Task
-  onDragStart: (e: React.DragEvent, taskId: string) => void
+  onDragStart?: (e: React.DragEvent, taskId: string) => void
 }
 
 const priorityConfig = {
@@ -27,7 +27,7 @@ export function TaskCard({ task, onDragStart }: TaskCardProps) {
   const config = priorityConfig[task.priority]
 
   function handleDragStart(e: React.DragEvent) {
-    onDragStart(e, task.id)
+    onDragStart?.(e, task.id)
   }
 
   function handleClick(e: React.MouseEvent) {
@@ -38,7 +38,7 @@ export function TaskCard({ task, onDragStart }: TaskCardProps) {
   return (
     <>
       <div
-        draggable
+        draggable={Boolean(onDragStart)}
         onDragStart={handleDragStart}
         onClick={handleClick}
         className={`glass-card p-4 cursor-pointer hover:scale-[1.02] transition-all duration-200 ${config.border}`}

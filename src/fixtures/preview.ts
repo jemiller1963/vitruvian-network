@@ -2,6 +2,8 @@ import type {
   ActivityMetrics,
   AgentDetail,
   AgentSummary,
+  BoardProjects,
+  BoardTasks,
   EventPage,
   MetricSummary,
   MetricValue,
@@ -108,6 +110,66 @@ export const previewTelemetry: TelemetryHealth = {
   observedAt,
 }
 
+export const previewProjects: BoardProjects = {
+  projects: [
+    {
+      id: 'vitruvian-network',
+      displayName: 'Vitruvian Network',
+      status: 'active',
+      protectedBranch: 'main',
+      executionRepo: null,
+      taskCount: 2,
+    },
+  ],
+  errors: [],
+  observedAt,
+}
+
+export const previewBoard: BoardTasks = {
+  tasks: [
+    {
+      id: 'T-001',
+      title: 'Fixture task awaiting a worker',
+      columnId: 'todo',
+      assignedAgent: '',
+      priority: 'medium',
+      progress: 0,
+      description: 'FIXTURE_PREVIEW',
+      projectId: 'vitruvian-network',
+      epicId: 'E-01',
+      rawStatus: 'READY',
+      blocker: null,
+      ownerDecisionRequired: false,
+      qaState: 'not_started',
+      lastEvent: null,
+      lastEventAt: null,
+      stale: false,
+      updatedAt: observedAt,
+    },
+    {
+      id: 'T-002',
+      title: 'Fixture task awaiting an owner decision',
+      columnId: 'needsInput',
+      assignedAgent: '',
+      priority: 'high',
+      progress: 40,
+      description: 'FIXTURE_PREVIEW',
+      projectId: 'vitruvian-network',
+      epicId: 'E-01',
+      rawStatus: 'READY',
+      blocker: null,
+      ownerDecisionRequired: true,
+      qaState: 'not_started',
+      lastEvent: null,
+      lastEventAt: null,
+      stale: false,
+      updatedAt: observedAt,
+    },
+  ],
+  errors: [],
+  observedAt,
+}
+
 export function previewResponse(path: string): unknown {
   if (/^\/agents\/[^/]+$/.test(path)) {
     const id = path.split('/')[2]
@@ -121,5 +183,7 @@ export function previewResponse(path: string): unknown {
   if (path.startsWith('/events')) return previewEvents
   if (path.startsWith('/system/summary')) return previewSystem
   if (path.startsWith('/telemetry/health')) return previewTelemetry
+  if (path.startsWith('/tasks')) return previewBoard
+  if (path.startsWith('/projects')) return previewProjects
   throw new Error('Preview capability unavailable')
 }

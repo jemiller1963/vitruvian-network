@@ -15,6 +15,10 @@ const config = (fixtureIsolation: boolean): AppConfig => ({
   collectorStartupStaggerMs: 0,
   staticDir: '/tmp/dist',
   allowedOrigins: ['https://preview.example'],
+  raphProjectsDir: '/path/that/must/not/be/read',
+  projectRegistryPath: '/path/that/must/not/be/read.yaml',
+  orcaEventsDir: '/path/that/must/not/be/read',
+  orcaStaleEventMs: 3_600_000,
 })
 
 describe('collector runtime isolation', () => {

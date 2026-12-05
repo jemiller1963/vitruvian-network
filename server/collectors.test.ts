@@ -17,6 +17,10 @@ const config = (): AppConfig => ({
   collectorStartupStaggerMs: 0,
   staticDir: '/tmp/dist',
   allowedOrigins: ['https://preview.example'],
+  raphProjectsDir: '/tmp/raph-projects',
+  projectRegistryPath: '/tmp/registry.yaml',
+  orcaEventsDir: '/tmp/orca-events',
+  orcaStaleEventMs: 3_600_000,
 })
 
 const fakeStore = () => ({

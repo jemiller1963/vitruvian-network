@@ -6,16 +6,16 @@ interface KanbanColumnProps {
   title: string
   tasks: Task[]
   accent: string
-  onDragStart: (e: React.DragEvent, taskId: string) => void
-  onDragOver: (e: React.DragEvent) => void
-  onDrop: (e: React.DragEvent, columnId: string) => void
+  onDragStart?: (e: React.DragEvent, taskId: string) => void
+  onDragOver?: (e: React.DragEvent) => void
+  onDrop?: (e: React.DragEvent, columnId: string) => void
 }
 
 export function KanbanColumn({ id, title, tasks, accent, onDragStart, onDragOver, onDrop }: KanbanColumnProps) {
   return (
     <div
       onDragOver={onDragOver}
-      onDrop={(e) => onDrop(e, id)}
+      onDrop={onDrop && ((e) => onDrop(e, id))}
       className="glass-card p-4 min-h-[300px]"
     >
       <div className="flex items-center justify-between mb-4">

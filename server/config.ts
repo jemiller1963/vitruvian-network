@@ -13,6 +13,10 @@ const schema = z.object({
   collectorStartupStaggerMs: z.coerce.number().int().min(0).max(60_000),
   staticDir: z.string(),
   allowedOrigins: z.array(z.string()),
+  raphProjectsDir: z.string(),
+  projectRegistryPath: z.string(),
+  orcaEventsDir: z.string(),
+  orcaStaleEventMs: z.coerce.number().int().min(0).max(604_800_000),
 })
 
 export type AppConfig = z.infer<typeof schema>
@@ -35,5 +39,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       env.VITRUVIAN_ALLOWED_ORIGINS ??
       'http://127.0.0.1:5173,http://localhost:5173'
     ).split(','),
+    raphProjectsDir: path.resolve(
+      env.VITRUVIAN_RAPH_PROJECTS_DIR ?? '/home/jem/.openclaw/workspace-raph/projects',
+    ),
+    projectRegistryPath: path.resolve(
+      env.VITRUVIAN_PROJECT_REGISTRY ??
+        '/home/jem/.openclaw/workspace-raph/workspace/projects/registry.yaml',
+    ),
+    orcaEventsDir: path.resolve(env.VITRUVIAN_ORCA_EVENTS_DIR ?? '/home/jem/.orca/events'),
+    orcaStaleEventMs: env.VITRUVIAN_ORCA_STALE_EVENT_MS ?? '3600000',
   })
 }

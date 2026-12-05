@@ -53,6 +53,11 @@ async function fixture(options: {
     collectorStartupStaggerMs: 0,
     staticDir,
     allowedOrigins: ['http://127.0.0.1:5173'],
+    // Kept inside the temp fixture so no test reads the live Raph workspace or Orca journals.
+    raphProjectsDir: path.join(directory, 'raph-projects'),
+    projectRegistryPath: path.join(directory, 'registry.yaml'),
+    orcaEventsDir: path.join(directory, 'orca-events'),
+    orcaStaleEventMs: 3_600_000,
   }
   const db = openDatabase(config.databasePath)
   const app = buildApp({ config, db, openclaw: options.openclaw })

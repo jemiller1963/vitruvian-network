@@ -152,3 +152,105 @@ export const eventQuerySchema = z.object({
   from: z.iso.datetime().optional(),
   to: z.iso.datetime().optional(),
 })
+
+export const boardColumns = ['todo', 'doing', 'needsInput', 'done'] as const
+export type BoardColumn = (typeof boardColumns)[number]
+export const taskPriorities = ['low', 'medium', 'high', 'urgent'] as const
+export type TaskPriority = (typeof taskPriorities)[number]
+
+/**
+ * Structurally compatible with the UI's `Task` type (src/data/mock.ts) so the existing
+ * board components need no change, plus the provenance the board shows beside a card.
+ */
+export interface BoardTask {
+  id: string
+  title: string
+  columnId: BoardColumn
+  assignedAgent: string
+  priority: TaskPriority
+  progress: number
+  description: string
+  projectId: string
+  epicId: string | null
+  rawStatus: string
+  blocker: string | null
+  ownerDecisionRequired: boolean
+  qaState: string | null
+  lastEvent: string | null
+  lastEventAt: string | null
+  stale: boolean
+  updatedAt: string | null
+}
+
+export interface BoardProject {
+  id: string
+  displayName: string
+  status: string | null
+  protectedBranch: string | null
+  executionRepo: string | null
+  taskCount: number
+}
+
+export const boardErrorCodes = [
+  'REGISTRY_UNREADABLE',
+  'REGISTRY_INVALID',
+  'TASKS_UNREADABLE',
+  'TASKS_INVALID',
+  'PROJECT_ID_REJECTED',
+] as const
+export type BoardErrorCode = (typeof boardErrorCodes)[number]
+
+/**
+ * A source the board could not read. Surfaced in the payload rather than swallowed: a
+ * silently shorter task list is the failure mode this exists to make impossible.
+ */
+export interface BoardError {
+  projectId: string
+  code: BoardErrorCode
+  message: string
+}
+
+export interface BoardTasks {
+  tasks: BoardTask[]
+  errors: BoardError[]
+  observedAt: string
+}
+
+export interface BoardProjects {
+  projects: BoardProject[]
+  errors: BoardError[]
+  observedAt: string
+}
+
+/** Orca's own project rule (orca-ledger): a path component, never a traversal. */
+export const projectIdPattern = /^[a-z0-9][a-z0-9-]{0,63}$/
+/** Orca worker names, used as `<worker>.jsonl` under the events directory. */
+export const workerNamePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+
+const trimmedOrNull = z
+  .string()
+  .nullish()
+  .transform((value) => (typeof value === 'string' && value.trim() ? value : null))
+
+/** One task in `devatomic-tasks/v1.1`. Unknown fields are stripped, not rejected. */
+export const raphTaskSchema = z.object({
+  task_id: z.string().min(1).max(200),
+  title: z.string().min(1).max(1000),
+  epic_id: trimmedOrNull,
+  status: z.string().max(100).catch('UNKNOWN').default('UNKNOWN'),
+  progress: z.coerce.number().min(0).max(100).catch(0).default(0),
+  priority: trimmedOrNull,
+  acceptance_criteria: z.array(z.string().max(2000)).catch([]).default([]),
+  current_worker: trimmedOrNull,
+  blocker: trimmedOrNull,
+  owner_decision_required: z.boolean().catch(false).default(false),
+  qa_state: trimmedOrNull,
+  completed_at: trimmedOrNull,
+  updated_at: trimmedOrNull,
+})
+
+export const raphTasksFileSchema = z.object({
+  schema: z.string().max(100),
+  project_id: z.string().max(100),
+  tasks: z.array(raphTaskSchema).default([]),
+})

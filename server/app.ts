@@ -8,6 +8,7 @@ import { currentRevision } from './db.js'
 import type { Db } from './db.js'
 import { OpenClawAdapter } from './openclaw.js'
 import type { ConfiguredAgent } from './openclaw.js'
+import { TaskAdapter } from './tasks.js'
 import { TelemetryStore } from './telemetry.js'
 
 const agentParams = z.object({ id: z.string().min(1).max(100).regex(/^[a-zA-Z0-9._-]+$/) })
@@ -17,11 +18,13 @@ export function buildApp({
   db,
   openclaw = new OpenClawAdapter(config),
   telemetry = new TelemetryStore(db, config.databasePath),
+  tasks = new TaskAdapter(config),
 }: {
   config: AppConfig
   db: Db
   openclaw?: Pick<OpenClawAdapter, 'configuredAgents'>
   telemetry?: TelemetryStore
+  tasks?: Pick<TaskAdapter, 'board' | 'projects'>
 }) {
   const app = Fastify({ logger: false, bodyLimit: 65_536 })
   const configuredAgents = async (): Promise<ConfiguredAgent[]> =>
@@ -108,6 +111,19 @@ export function buildApp({
   }))
   app.get('/api/v1/jobs', async () => ({
     data: { capability: 'read-only', observedAt: new Date().toISOString() },
+  }))
+
+  // The board's task state comes from Raph's own task files, with Orca's event journal
+  // supplying live run status. Read-only: Raph owns the task file, so the board mirrors it.
+  app.get('/api/v1/projects', async () => ({
+    data: config.fixtureIsolation
+      ? { projects: [], errors: [], observedAt: new Date().toISOString() }
+      : await tasks.projects(),
+  }))
+  app.get('/api/v1/tasks', async () => ({
+    data: config.fixtureIsolation
+      ? { tasks: [], errors: [], observedAt: new Date().toISOString() }
+      : await tasks.board(),
   }))
 
   app.get('/api/v1/stream', async (request, reply) => {

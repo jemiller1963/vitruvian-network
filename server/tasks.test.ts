@@ -1,0 +1,266 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { TaskAdapter, type AdapterConfig } from './tasks.js'
+
+const cleanup: Array<() => Promise<void> | void> = []
+
+afterEach(async () => {
+  for (const action of cleanup.splice(0).reverse()) await action()
+})
+
+interface RawTask {
+  task_id: string
+  title: string
+  [key: string]: unknown
+}
+
+async function fixture(options: {
+  registry?: string
+  projects?: Record<string, unknown>
+  events?: Record<string, string>
+  staleMs?: number
+} = {}) {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vitruvian-tasks-'))
+  cleanup.push(() => fs.rm(directory, { recursive: true, force: true }))
+
+  const config: AdapterConfig = {
+    raphProjectsDir: path.join(directory, 'projects'),
+    projectRegistryPath: path.join(directory, 'registry.yaml'),
+    orcaEventsDir: path.join(directory, 'events'),
+    orcaStaleEventMs: options.staleMs ?? 3_600_000,
+  }
+
+  if (options.registry !== undefined) {
+    await fs.writeFile(config.projectRegistryPath, options.registry)
+  }
+  for (const [id, body] of Object.entries(options.projects ?? {})) {
+    await fs.mkdir(path.join(config.raphProjectsDir, id), { recursive: true })
+    await fs.writeFile(
+      path.join(config.raphProjectsDir, id, 'tasks.json'),
+      typeof body === 'string' ? body : JSON.stringify(body),
+    )
+  }
+  if (options.events) {
+    await fs.mkdir(config.orcaEventsDir, { recursive: true })
+    for (const [worker, body] of Object.entries(options.events)) {
+      await fs.writeFile(path.join(config.orcaEventsDir, `${worker}.jsonl`), body)
+    }
+  }
+  return new TaskAdapter(config)
+}
+
+const registry = (ids: string[]) =>
+  ['version: 1', 'projects:', ...ids.map((id) => `  ${id}:\n    display_name: ${id} shown\n    status: active\n    protected_branch: main`)].join('\n')
+
+const tasksFile = (projectId: string, tasks: RawTask[]) => ({
+  schema: 'devatomic-tasks/v1.1',
+  project_id: projectId,
+  tasks,
+})
+
+const task = (overrides: Partial<RawTask> & { task_id: string }): RawTask => ({
+  title: `title of ${overrides.task_id}`,
+  epic_id: 'E-01',
+  status: 'READY',
+  progress: 0,
+  priority: 'P2',
+  acceptance_criteria: ['first criterion', 'second criterion'],
+  current_worker: null,
+  blocker: null,
+  owner_decision_required: false,
+  qa_state: 'not_started',
+  completed_at: null,
+  updated_at: '2026-11-09T00:00:00Z',
+  ...overrides,
+})
+
+describe('TaskAdapter', () => {
+  it('reads the registry and each project task file', async () => {
+    const adapter = await fixture({
+      registry: registry(['alpha', 'beta']),
+      projects: {
+        alpha: tasksFile('alpha', [task({ task_id: 'T-001' })]),
+        beta: tasksFile('beta', [task({ task_id: 'T-002' }), task({ task_id: 'T-003' })]),
+      },
+    })
+
+    const board = await adapter.board()
+    expect(board.errors).toEqual([])
+    expect(board.tasks.map((item) => item.id)).toEqual(['T-001', 'T-002', 'T-003'])
+    expect(board.tasks[0]).toMatchObject({
+      projectId: 'alpha',
+      title: 'title of T-001',
+      columnId: 'todo',
+      priority: 'medium',
+      epicId: 'E-01',
+      rawStatus: 'READY',
+      assignedAgent: '',
+      description: 'first criterion\nsecond criterion',
+    })
+
+    const projects = await adapter.projects()
+    expect(projects.projects).toEqual([
+      { id: 'alpha', displayName: 'alpha shown', status: 'active', protectedBranch: 'main', executionRepo: null, taskCount: 1 },
+      { id: 'beta', displayName: 'beta shown', status: 'active', protectedBranch: 'main', executionRepo: null, taskCount: 2 },
+    ])
+  })
+
+  it('derives the column from the fields Raph maintains, not from status', async () => {
+    const adapter = await fixture({
+      registry: registry(['alpha']),
+      projects: {
+        alpha: tasksFile('alpha', [
+          task({ task_id: 'plain' }),
+          task({ task_id: 'running', current_worker: 'gem' }),
+          task({ task_id: 'finished', completed_at: '2026-11-10T00:00:00Z' }),
+          task({ task_id: 'blocked', blocker: 'needs a credential' }),
+          task({ task_id: 'decision', owner_decision_required: true }),
+          // Contradictory on purpose: finished but still awaiting the owner.
+          task({ task_id: 'both', completed_at: '2026-11-10T00:00:00Z', owner_decision_required: true }),
+          // Contradictory on purpose: finished but a worker is still attached.
+          task({ task_id: 'lingering', completed_at: '2026-11-10T00:00:00Z', current_worker: 'gem' }),
+        ]),
+      },
+    })
+
+    const columns = Object.fromEntries((await adapter.board()).tasks.map((item) => [item.id, item.columnId]))
+    expect(columns).toEqual({
+      plain: 'todo',
+      running: 'doing',
+      finished: 'done',
+      blocked: 'needsInput',
+      decision: 'needsInput',
+      both: 'needsInput',
+      lingering: 'done',
+    })
+  })
+
+  it('maps P0-P3 priorities onto the vocabulary the card can render', async () => {
+    const adapter = await fixture({
+      registry: registry(['alpha']),
+      projects: {
+        alpha: tasksFile('alpha', [
+          task({ task_id: 'a', priority: 'P0' }),
+          task({ task_id: 'b', priority: 'P1' }),
+          task({ task_id: 'c', priority: 'P2' }),
+          task({ task_id: 'd', priority: 'P3' }),
+          task({ task_id: 'e', priority: 'nonsense' }),
+          task({ task_id: 'f', priority: null }),
+        ]),
+      },
+    })
+
+    expect((await adapter.board()).tasks.map((item) => item.priority)).toEqual([
+      'urgent',
+      'high',
+      'medium',
+      'low',
+      'medium',
+      'medium',
+    ])
+  })
+
+  it('treats a project with no task file as empty, not as an error', async () => {
+    const adapter = await fixture({ registry: registry(['alpha']) })
+    const board = await adapter.board()
+    expect(board.tasks).toEqual([])
+    expect(board.errors).toEqual([])
+    expect((await adapter.projects()).projects[0]).toMatchObject({ id: 'alpha', taskCount: 0 })
+  })
+
+  it('reports an unreadable task file instead of returning a shorter list', async () => {
+    const adapter = await fixture({
+      registry: registry(['alpha', 'beta']),
+      projects: {
+        alpha: '{ this is not json',
+        beta: tasksFile('beta', [task({ task_id: 'T-002' })]),
+      },
+    })
+
+    const board = await adapter.board()
+    expect(board.tasks.map((item) => item.id)).toEqual(['T-002'])
+    expect(board.errors).toEqual([
+      {
+        projectId: 'alpha',
+        code: 'TASKS_INVALID',
+        message: 'Task file is not valid devatomic-tasks JSON; its tasks are not shown.',
+      },
+    ])
+  })
+
+  it('refuses a task file that declares a different project', async () => {
+    const adapter = await fixture({
+      registry: registry(['alpha']),
+      projects: { alpha: tasksFile('somewhere-else', [task({ task_id: 'T-001' })]) },
+    })
+
+    const board = await adapter.board()
+    expect(board.tasks).toEqual([])
+    expect(board.errors[0]).toMatchObject({ projectId: 'alpha', code: 'TASKS_INVALID' })
+    expect(board.errors[0].message).toContain('somewhere-else')
+  })
+
+  it('never reads a project id that is not a safe path component', async () => {
+    const adapter = await fixture({
+      registry: ['version: 1', 'projects:', '  ../../etc:', '    display_name: traversal', '  alpha:', '    display_name: fine'].join('\n'),
+      projects: { alpha: tasksFile('alpha', [task({ task_id: 'T-001' })]) },
+    })
+
+    const board = await adapter.board()
+    expect(board.tasks.map((item) => item.id)).toEqual(['T-001'])
+    expect(board.errors).toEqual([
+      { projectId: '../../etc', code: 'PROJECT_ID_REJECTED', message: 'Project id is not a safe path component and was not read.' },
+    ])
+    expect((await adapter.projects()).projects.map((item) => item.id)).toEqual(['alpha'])
+  })
+
+  it('reports a missing or empty registry rather than an empty board', async () => {
+    const missing = await fixture({})
+    const absent = await missing.board()
+    expect(absent.tasks).toEqual([])
+    expect(absent.errors[0]).toMatchObject({ projectId: '*', code: 'REGISTRY_UNREADABLE' })
+
+    const empty = await fixture({ registry: 'version: 1\ndefaults:\n  worker_backend: codex\n' })
+    expect((await empty.board()).errors[0]).toMatchObject({ projectId: '*', code: 'REGISTRY_INVALID' })
+  })
+
+  it('overlays the last Orca event for the attached worker', async () => {
+    const recent = new Date(Date.now() - 60_000).toISOString()
+    const adapter = await fixture({
+      registry: registry(['alpha']),
+      projects: {
+        alpha: tasksFile('alpha', [
+          task({ task_id: 'live', current_worker: 'gem' }),
+          task({ task_id: 'quiet', current_worker: 'hex' }),
+          task({ task_id: 'unknown-worker', current_worker: 'nobody' }),
+        ]),
+      },
+      events: {
+        gem: [
+          JSON.stringify({ event: 'heartbeat', message: 'x', source: 'agent', timestamp: '2026-11-05T04:00:00Z' }),
+          JSON.stringify({ event: 'blocked', message: 'y', source: 'agent', timestamp: recent }),
+          '',
+        ].join('\n'),
+        hex: JSON.stringify({ event: 'done', source: 'agent', timestamp: '2026-11-05T04:25:47Z' }),
+      },
+    })
+
+    const byId = Object.fromEntries((await adapter.board()).tasks.map((item) => [item.id, item]))
+    expect(byId.live).toMatchObject({ lastEvent: 'blocked', lastEventAt: recent, stale: false, assignedAgent: 'gem' })
+    expect(byId.quiet).toMatchObject({ lastEvent: 'done', lastEventAt: '2026-11-05T04:25:47Z', stale: true })
+    expect(byId['unknown-worker']).toMatchObject({ lastEvent: null, lastEventAt: null, stale: false })
+  })
+
+  it('ignores a worker name that is not a safe file component', async () => {
+    const adapter = await fixture({
+      registry: registry(['alpha']),
+      projects: { alpha: tasksFile('alpha', [task({ task_id: 'T-001', current_worker: '../../../etc/passwd' })]) },
+    })
+
+    const board = await adapter.board()
+    expect(board.tasks[0]).toMatchObject({ lastEvent: null, lastEventAt: null, columnId: 'doing' })
+    expect(board.errors).toEqual([])
+  })
+})
