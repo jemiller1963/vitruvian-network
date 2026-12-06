@@ -21,7 +21,7 @@ npm run build
 npm run start:api
 ```
 
-Runtime configuration is provided with the `VITRUVIAN_*` environment variables documented in `.env.example`. The checked-in systemd user-service template is `deploy/vitruvian-network.service`.
+Runtime configuration is provided with the `VITRUVIAN_*` environment variables documented in `.env.example`. The checked-in systemd user-service template is `deploy/vitruvian-network.service`. `PrivateUsers=yes` there is load-bearing rather than extra hardening: without it systemd 249 gives a user unit no mount namespace, so `ProtectSystem`, `ProtectHome`, `PrivateTmp` and `ReadWritePaths` are accepted and then ignored. It costs `GET /api/v1/console/validate`, which cannot satisfy `orca-raph`'s root-ownership preflight from inside the namespace because only uid 1000 is mapped; the console's reads, approval queue, logs and status are unaffected.
 
 Phase 2 telemetry requires a Leonardo-local HMAC secret of at least 32 characters in
 `VITRUVIAN_TELEMETRY_HMAC_SECRET`. It pseudonymizes OpenClaw correlation identifiers

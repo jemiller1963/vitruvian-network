@@ -12,6 +12,18 @@ ExecStart=/usr/bin/env npm run start:api
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
+# PrivateUsers is load-bearing, not extra hardening. On systemd 249 a *user* unit
+# gets no mount namespace without it, so PrivateTmp, ProtectSystem, ProtectHome and
+# ReadWritePaths below are accepted and then silently ignored when it is absent
+# (verified by probe: ProtectHome=read-only alone leaves $HOME writable).
+# Known cost: inside the namespace only uid 1000 is mapped, so root-owned files read
+# as nobody. orca-raph's root-ownership preflight therefore cannot pass from inside
+# the service, and GET /api/v1/console/validate returns 422 naming worker-claude as
+# "not root-owned" when it is fine. POST /console/spawn is blocked independently by
+# NoNewPrivileges, which stops the worker chain's `sudo -n -u dw-<project>`. The
+# console's reads, approval queue, logs and status are unaffected. systemd 249 has no
+# PrivateUsers=identity, so there is no mapping that keeps both.
+PrivateUsers=yes
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
