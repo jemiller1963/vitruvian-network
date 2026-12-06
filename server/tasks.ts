@@ -174,7 +174,10 @@ export class TaskAdapter {
         if (claimed.has(name) || !workerNamePattern.test(name)) return false
         const entry = record(value)
         if (!(Number(entry.depth) > 0)) return false
-        if (entry.status !== 'running' || entry.process_exited === true) return false
+        // Not just `running`: a worker that went quiet is marked `blocked`, which is
+        // exactly the case this warning exists for — work dispatched, nobody claiming
+        // it, and now stalled. Only an accounted-for run is skipped.
+        if (entry.status === 'done' || entry.status === 'dead' || entry.process_exited === true) return false
         const directory = string(entry.dir) ?? string(entry.workdir)
         return directory === executionRepo || (directory ?? '').startsWith(`${executionRepo}${path.sep}`)
       })
@@ -185,7 +188,7 @@ export class TaskAdapter {
       projectId: id,
       code: 'WORKERS_UNCLAIMED',
       message:
-        `Orca reports ${unclaimed.length} worker(s) running in this project that no task claims ` +
+        `Orca reports ${unclaimed.length} unfinished worker(s) in this project that no task claims ` +
         `(${unclaimed.slice(0, 10).join(', ')}). The task file was not updated when the work was dispatched.`,
     })
   }

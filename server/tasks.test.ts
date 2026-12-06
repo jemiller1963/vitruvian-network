@@ -326,10 +326,39 @@ describe('TaskAdapter', () => {
         taj: { depth: 0, status: 'running', dir: '/srv/devatomic/projects/alpha' },
         other: { depth: 1, status: 'running', dir: '/srv/devatomic/projects/alpha-other/.worktrees/other' },
         gone: { depth: 1, status: 'running', process_exited: true, dir: '/srv/devatomic/projects/alpha/.worktrees/gone' },
+        finished: { depth: 1, status: 'done', dir: '/srv/devatomic/projects/alpha/.worktrees/finished' },
       },
     })
 
     expect((await adapter.board()).errors).toEqual([])
+  })
+
+  it('reports an unclaimed worker that has gone quiet, not only a running one', async () => {
+    const adapter = await fixture({
+      registry: [
+        'version: 1',
+        'projects:',
+        '  alpha:',
+        '    display_name: alpha shown',
+        '    status: active',
+        '    protected_branch: main',
+        '    execution_repo_linux: /srv/devatomic/projects/alpha',
+      ].join('\n'),
+      projects: { alpha: tasksFile('alpha', [task({ task_id: 'T-001', current_worker: null })]) },
+      orcaState: {
+        quiet: {
+          depth: 1,
+          status: 'blocked',
+          process_exited: false,
+          dir: '/srv/devatomic/projects/alpha/.worktrees/quiet',
+        },
+      },
+    })
+
+    const board = await adapter.board()
+    expect(board.errors).toHaveLength(1)
+    expect(board.errors[0]).toMatchObject({ projectId: 'alpha', code: 'WORKERS_UNCLAIMED' })
+    expect(board.errors[0]?.message).toContain('quiet')
   })
 
   it('reports unreadable Orca state instead of silently dropping the cross-check', async () => {
