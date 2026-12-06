@@ -10,6 +10,7 @@ const config = (fixtureIsolation: boolean): AppConfig => ({
   openclawConfigPath: '/path/that/must/not/be/read.json',
   openclawBinary: 'must-not-run-openclaw',
   telemetryHmacSecret: null,
+  apiToken: 'a-secure-test-token-with-32-characters',
   fixtureIsolation,
   collectorConcurrency: 7,
   collectorStartupStaggerMs: 0,

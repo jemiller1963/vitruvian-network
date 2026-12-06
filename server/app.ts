@@ -2,7 +2,8 @@ import path from 'node:path'
 import fastifyStatic from '@fastify/static'
 import Fastify from 'fastify'
 import { z } from 'zod'
-import { activityQuerySchema, eventQuerySchema } from '../shared/contracts.js'
+import { activityQuerySchema, eventQuerySchema, sessionRequestSchema } from '../shared/contracts.js'
+import { presentedToken, sessionCookie, tokenMatches } from './auth.js'
 import type { AppConfig } from './config.js'
 import { currentRevision } from './db.js'
 import type { Db } from './db.js'
@@ -45,7 +46,21 @@ export function buildApp({
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
     })
-    if (request.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store')
+    if (!request.url.startsWith('/api/')) return
+    reply.header('Cache-Control', 'no-store')
+
+    // The login route is the check, so it cannot require its own result. Everything else
+    // under /api/ needs the token; the static shell stays open so the form can load.
+    const route = request.url.split('?')[0]
+    const isLogin = request.method === 'POST' && route === '/api/v1/session'
+    if (isLogin || tokenMatches(presentedToken(request.headers), config.apiToken)) return
+    return reply.code(401).send({
+      error: {
+        code: 'UNAUTHENTICATED',
+        message: 'Authentication is required.',
+        requestId: request.id,
+      },
+    })
   })
 
   app.setErrorHandler((error, request, reply) => {
@@ -55,6 +70,26 @@ export function buildApp({
     return reply.code(400).send({
       error: { code, message: 'The request is invalid.', requestId: request.id },
     })
+  })
+
+  /**
+   * Exchanges the token for a cookie the browser can carry everywhere, the event stream
+   * included. There is no session store: the cookie holds the same single secret, so
+   * nothing has to be revoked beyond rotating the token itself.
+   */
+  app.post('/api/v1/session', async (request, reply) => {
+    const body = sessionRequestSchema.safeParse(request.body)
+    if (!body.success || !tokenMatches(body.data.token, config.apiToken)) {
+      return reply.code(401).send({
+        error: {
+          code: 'UNAUTHENTICATED',
+          message: 'Authentication is required.',
+          requestId: request.id,
+        },
+      })
+    }
+    reply.header('Set-Cookie', sessionCookie(config.apiToken))
+    return { data: { authenticated: true } }
   })
 
   app.get('/api/v1/health', async () => ({

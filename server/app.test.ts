@@ -4,7 +4,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { buildApp } from './app.js'
 import { openDatabase } from './db.js'
+import { sessionCookieName } from './auth.js'
 import type { AppConfig } from './config.js'
+
+const testToken = 'a-secure-test-token-with-32-characters'
+const authHeaders = { authorization: `Bearer ${testToken}` }
 
 const cleanup: Array<() => Promise<void> | void> = []
 
@@ -48,6 +52,7 @@ async function fixture(options: {
     openclawConfigPath: configPath,
     openclawBinary: 'definitely-not-openclaw',
     telemetryHmacSecret: 'a-secure-test-secret-with-32-characters',
+    apiToken: testToken,
     fixtureIsolation: options.fixtureIsolation ?? false,
     collectorConcurrency: 7,
     collectorStartupStaggerMs: 0,
@@ -76,12 +81,12 @@ describe('API', () => {
     })
     const app = await fixture({ fixtureIsolation: true, openclaw: { configuredAgents } })
 
-    const agents = await app.inject({ method: 'GET', url: '/api/v1/agents' })
-    const agent = await app.inject({ method: 'GET', url: '/api/v1/agents/main' })
-    const metrics = await app.inject({ method: 'GET', url: '/api/v1/metrics/summary' })
+    const agents = await app.inject({ method: 'GET', headers: authHeaders, url: '/api/v1/agents' })
+    const agent = await app.inject({ method: 'GET', headers: authHeaders, url: '/api/v1/agents/main' })
+    const metrics = await app.inject({ method: 'GET', headers: authHeaders, url: '/api/v1/metrics/summary' })
     const activity = await app.inject({
       method: 'GET',
-      url: '/api/v1/metrics/activity?days=7&timezone=UTC',
+      headers: authHeaders, url: '/api/v1/metrics/activity?days=7&timezone=UTC',
     })
 
     expect(agents.statusCode).toBe(200)
@@ -92,7 +97,7 @@ describe('API', () => {
     expect(activity.statusCode).toBe(200)
     expect(configuredAgents).not.toHaveBeenCalled()
 
-    const health = await app.inject({ method: 'GET', url: '/api/v1/health' })
+    const health = await app.inject({ method: 'GET', headers: authHeaders, url: '/api/v1/health' })
     expect(health.json().data).toMatchObject({
       status: 'ready',
       version: '0.2.0',
@@ -103,7 +108,7 @@ describe('API', () => {
 
   it('returns a safe config-derived roster', async () => {
     const app = await fixture()
-    const response = await app.inject({ method: 'GET', url: '/api/v1/agents' })
+    const response = await app.inject({ method: 'GET', headers: authHeaders, url: '/api/v1/agents' })
     expect(response.statusCode).toBe(200)
     expect(response.json().data.map((agent: any) => agent.id)).toEqual(['main', 'researcher'])
     expect(response.json().data[0]).toMatchObject({
@@ -120,18 +125,18 @@ describe('API', () => {
     const app = await fixture()
     const response = await app.inject({
       method: 'GET',
-      url: '/api/v1/metrics/activity?days=7&timezone=UTC',
+      headers: authHeaders, url: '/api/v1/metrics/activity?days=7&timezone=UTC',
     })
     expect(response.json().data.daily).toHaveLength(7)
     expect(response.json().data.byAgentHour).toHaveLength(336)
     expect(response.json().data.byAgentHour.every((item: any) => item.count === 0)).toBe(true)
     expect(response.json().data.status).toBe('unavailable')
-    const metrics = await app.inject({ method: 'GET', url: '/api/v1/metrics/summary' })
+    const metrics = await app.inject({ method: 'GET', headers: authHeaders, url: '/api/v1/metrics/summary' })
     expect(metrics.json().data.workingNow).toMatchObject({
       value: null,
       status: 'unavailable',
     })
-    const health = await app.inject({ method: 'GET', url: '/api/v1/telemetry/health' })
+    const health = await app.inject({ method: 'GET', headers: authHeaders, url: '/api/v1/telemetry/health' })
     expect(health.statusCode).toBe(200)
     expect(health.json().data.collectors).toEqual([])
   })
@@ -143,12 +148,13 @@ describe('API', () => {
         await app.inject({
           method: 'GET',
           url: '/api/v1/health',
-          headers: { origin: 'https://evil.example' },
+          // Authenticated, to show the origin check refuses the request on its own.
+          headers: { ...authHeaders, origin: 'https://evil.example' },
         })
       ).statusCode,
     ).toBe(403)
     expect(
-      (await app.inject({ method: 'GET', url: '/api/v1/events?limit=999' })).statusCode,
+      (await app.inject({ method: 'GET', headers: authHeaders, url: '/api/v1/events?limit=999' })).statusCode,
     ).toBe(400)
   })
 
@@ -166,10 +172,102 @@ describe('API', () => {
   it('uses the SPA shell for browser routes but preserves API 404s', async () => {
     const app = await fixture()
     const browserRoute = await app.inject({ method: 'GET', url: '/agents' })
-    const apiRoute = await app.inject({ method: 'GET', url: '/api/v1/missing' })
+    const apiRoute = await app.inject({ method: 'GET', headers: authHeaders, url: '/api/v1/missing' })
     expect(browserRoute.statusCode).toBe(200)
     expect(browserRoute.body).toContain('Vitruvian shell')
     expect(apiRoute.statusCode).toBe(404)
     expect(apiRoute.json().error.code).toBe('NOT_FOUND')
+  })
+
+  it('refuses every API route without a token, the event stream included', async () => {
+    const app = await fixture()
+    const routes = [
+      '/api/v1/health',
+      '/api/v1/agents',
+      '/api/v1/agents/main',
+      '/api/v1/agents/main/activity',
+      '/api/v1/events',
+      '/api/v1/metrics/summary',
+      '/api/v1/metrics/activity?days=7&timezone=UTC',
+      '/api/v1/system/summary',
+      '/api/v1/telemetry/health',
+      '/api/v1/models',
+      '/api/v1/sessions',
+      '/api/v1/jobs',
+      '/api/v1/projects',
+      '/api/v1/tasks',
+      '/api/v1/stream',
+    ]
+
+    for (const url of routes) {
+      const response = await app.inject({ method: 'GET', url })
+      expect(response.statusCode, url).toBe(401)
+      expect(response.json().error.code, url).toBe('UNAUTHENTICATED')
+      // No route may answer with data before the token is checked.
+      expect(response.json().data, url).toBeUndefined()
+    }
+  })
+
+  it('rejects a wrong token as firmly as a missing one', async () => {
+    const app = await fixture()
+    for (const authorization of [`Bearer ${testToken}x`, 'Bearer ', `Basic ${testToken}`, '']) {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/health',
+        headers: { authorization },
+      })
+      expect(response.statusCode, authorization).toBe(401)
+    }
+  })
+
+  it('accepts the token as a bearer header or as the session cookie', async () => {
+    const app = await fixture()
+    const bearer = await app.inject({
+      method: 'GET',
+      url: '/api/v1/health',
+      headers: authHeaders,
+    })
+    const cookie = await app.inject({
+      method: 'GET',
+      url: '/api/v1/health',
+      headers: { cookie: `${sessionCookieName}=${testToken}` },
+    })
+    expect(bearer.statusCode).toBe(200)
+    expect(cookie.statusCode).toBe(200)
+  })
+
+  it('exchanges the token for a cookie the browser cannot read, and that cookie works', async () => {
+    const app = await fixture()
+    const login = await app.inject({
+      method: 'POST',
+      url: '/api/v1/session',
+      payload: { token: testToken },
+    })
+    expect(login.statusCode).toBe(200)
+    expect(login.json().data).toEqual({ authenticated: true })
+
+    const setCookie = String(login.headers['set-cookie'])
+    expect(setCookie).toContain(`${sessionCookieName}=`)
+    expect(setCookie).toContain('HttpOnly')
+    expect(setCookie).toContain('SameSite=Strict')
+    expect(setCookie).toContain('Secure')
+    // The cookie is never echoed anywhere a script could read it.
+    expect(login.body).not.toContain(testToken)
+
+    const authenticated = await app.inject({
+      method: 'GET',
+      url: '/api/v1/tasks',
+      headers: { cookie: setCookie.split(';')[0] },
+    })
+    expect(authenticated.statusCode).toBe(200)
+  })
+
+  it('refuses to issue a cookie for a wrong or malformed login', async () => {
+    const app = await fixture()
+    for (const payload of [{ token: 'wrong' }, { token: '' }, {}, { token: 1 }]) {
+      const response = await app.inject({ method: 'POST', url: '/api/v1/session', payload })
+      expect(response.statusCode, JSON.stringify(payload)).toBe(401)
+      expect(response.headers['set-cookie'], JSON.stringify(payload)).toBeUndefined()
+    }
   })
 })

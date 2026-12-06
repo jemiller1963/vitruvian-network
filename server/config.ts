@@ -8,6 +8,9 @@ const schema = z.object({
   openclawConfigPath: z.string(),
   openclawBinary: z.string(),
   telemetryHmacSecret: z.string().min(32).nullable(),
+  // Required, not nullable: an API with no token must fail to start rather than serve
+  // the control plane to anyone who can reach the port.
+  apiToken: z.string().min(32, 'VITRUVIAN_API_TOKEN must be set, at least 32 characters'),
   fixtureIsolation: z.enum(['true', 'false']).transform((value) => value === 'true'),
   collectorConcurrency: z.coerce.number().int().min(1).max(7),
   collectorStartupStaggerMs: z.coerce.number().int().min(0).max(60_000),
@@ -31,6 +34,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ),
     openclawBinary: env.VITRUVIAN_OPENCLAW_BINARY ?? 'openclaw',
     telemetryHmacSecret: env.VITRUVIAN_TELEMETRY_HMAC_SECRET ?? null,
+    apiToken: env.VITRUVIAN_API_TOKEN ?? '',
     fixtureIsolation: env.VITRUVIAN_FIXTURE_ISOLATION ?? 'false',
     collectorConcurrency: env.VITRUVIAN_COLLECTOR_CONCURRENCY ?? '7',
     collectorStartupStaggerMs: env.VITRUVIAN_COLLECTOR_STARTUP_STAGGER_MS ?? '0',

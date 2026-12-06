@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
+import { AuthGate } from '@/components/auth/AuthGate'
 import { Header } from '@/components/layout/Header'
 import { TabBar } from '@/components/layout/TabBar'
 import { FixtureDeferredPanel } from '@/components/layout/FixtureDeferredPanel'
@@ -42,7 +43,7 @@ export default function App() {
   const showDeferredPanel = shouldDeferLegacyTab(activeTab)
 
   return (
-    <MotionConfig reducedMotion="user"><div className="min-h-screen bg-dvn-bg">
+    <AuthGate><MotionConfig reducedMotion="user"><div className="min-h-screen bg-dvn-bg">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
         {deploymentLabel && (
           <p role="status" className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-center text-sm font-medium text-amber-400">
@@ -67,6 +68,6 @@ export default function App() {
           </motion.div>
         </AnimatePresence></main>
       </div>
-    </div></MotionConfig>
+    </div></MotionConfig></AuthGate>
   )
 }

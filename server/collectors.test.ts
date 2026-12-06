@@ -5,6 +5,8 @@ import type { Db } from './db.js'
 import type { OpenClawAdapter } from './openclaw.js'
 import type { TelemetryStore } from './telemetry.js'
 
+const testToken = 'a-secure-test-token-with-32-characters'
+
 const config = (): AppConfig => ({
   host: '127.0.0.1',
   port: 50_124,
@@ -12,6 +14,7 @@ const config = (): AppConfig => ({
   openclawConfigPath: '/tmp/openclaw.json',
   openclawBinary: 'openclaw',
   telemetryHmacSecret: 'a-secure-test-secret-with-32-characters',
+    apiToken: testToken,
   fixtureIsolation: false,
   collectorConcurrency: 1,
   collectorStartupStaggerMs: 0,

@@ -223,6 +223,8 @@ export interface BoardProjects {
 }
 
 /** Orca's own project rule (orca-ledger): a path component, never a traversal. */
+export const sessionRequestSchema = z.object({ token: z.string().min(1).max(512) })
+
 export const projectIdPattern = /^[a-z0-9][a-z0-9-]{0,63}$/
 /** Orca worker names, used as `<worker>.jsonl` under the events directory. */
 export const workerNamePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/

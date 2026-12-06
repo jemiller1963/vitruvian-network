@@ -81,6 +81,7 @@ describe('process shutdown', () => {
           VITRUVIAN_OPENCLAW_CONFIG: configPath,
           VITRUVIAN_OPENCLAW_BINARY: fakeOpenClawPath,
           VITRUVIAN_TELEMETRY_HMAC_SECRET: 'shutdown-test-secret-with-32-characters',
+          VITRUVIAN_API_TOKEN: 'a-secure-test-token-with-32-characters',
           VITRUVIAN_FIXTURE_ISOLATION: 'false',
           VITRUVIAN_COLLECTOR_CONCURRENCY: '1',
           VITRUVIAN_COLLECTOR_STARTUP_STAGGER_MS: '60000',
