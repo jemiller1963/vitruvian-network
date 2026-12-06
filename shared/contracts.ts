@@ -197,6 +197,8 @@ export const boardErrorCodes = [
   'TASKS_UNREADABLE',
   'TASKS_INVALID',
   'PROJECT_ID_REJECTED',
+  'ORCA_STATE_UNREADABLE',
+  'WORKERS_UNCLAIMED',
 ] as const
 export type BoardErrorCode = (typeof boardErrorCodes)[number]
 

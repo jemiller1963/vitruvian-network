@@ -31,9 +31,9 @@ export function TaskBoard() {
         <div role="alert" className="glass-card border border-amber-500/40 p-3 space-y-1">
           <p className="text-xs font-semibold text-amber-400">
             {errors.length === 1
-              ? 'One task source could not be read'
-              : `${errors.length} task sources could not be read`}
-            {' — this board is incomplete.'}
+              ? 'One problem with this board'
+              : `${errors.length} problems with this board`}
+            {' — what it shows may be incomplete.'}
           </p>
           {errors.map((entry) => (
             <p key={`${entry.projectId}:${entry.code}`} className="text-xs text-dvn-text-muted font-mono">

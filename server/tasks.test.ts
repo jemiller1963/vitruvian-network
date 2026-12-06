@@ -21,6 +21,7 @@ async function fixture(options: {
   projects?: Record<string, unknown>
   events?: Record<string, string>
   staleMs?: number
+  orcaState?: unknown
 } = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vitruvian-tasks-'))
   cleanup.push(() => fs.rm(directory, { recursive: true, force: true }))
@@ -30,6 +31,14 @@ async function fixture(options: {
     projectRegistryPath: path.join(directory, 'registry.yaml'),
     orcaEventsDir: path.join(directory, 'events'),
     orcaStaleEventMs: options.staleMs ?? 3_600_000,
+    orcaStatePath: path.join(directory, 'state.json'),
+  }
+
+  if (options.orcaState !== undefined) {
+    await fs.writeFile(
+      config.orcaStatePath,
+      typeof options.orcaState === 'string' ? options.orcaState : JSON.stringify(options.orcaState),
+    )
   }
 
   if (options.registry !== undefined) {
@@ -250,7 +259,89 @@ describe('TaskAdapter', () => {
     const byId = Object.fromEntries((await adapter.board()).tasks.map((item) => [item.id, item]))
     expect(byId.live).toMatchObject({ lastEvent: 'blocked', lastEventAt: recent, stale: false, assignedAgent: 'gem' })
     expect(byId.quiet).toMatchObject({ lastEvent: 'done', lastEventAt: '2026-11-05T04:25:47Z', stale: true })
-    expect(byId['unknown-worker']).toMatchObject({ lastEvent: null, lastEventAt: null, stale: false })
+    // A claimed worker that has never reported is silence, not activity.
+    expect(byId['unknown-worker']).toMatchObject({ lastEvent: null, lastEventAt: null, stale: true })
+  })
+
+  it('reports a claimed worker with no journal as stale rather than running', async () => {
+    const adapter = await fixture({
+      registry: registry(['alpha']),
+      projects: {
+        alpha: tasksFile('alpha', [
+          task({ task_id: 'claimed', current_worker: 'max' }),
+          task({ task_id: 'unclaimed', current_worker: null }),
+        ]),
+      },
+    })
+
+    const byId = Object.fromEntries((await adapter.board()).tasks.map((item) => [item.id, item]))
+    expect(byId.claimed).toMatchObject({ columnId: 'doing', lastEvent: null, stale: true })
+    // No worker, no claim of staleness.
+    expect(byId.unclaimed).toMatchObject({ columnId: 'todo', lastEvent: null, stale: false })
+  })
+
+  it('reports an Orca worker in the project repo that no task claims', async () => {
+    const adapter = await fixture({
+      registry: [
+        'version: 1',
+        'projects:',
+        '  alpha:',
+        '    display_name: alpha shown',
+        '    status: active',
+        '    protected_branch: main',
+        '    execution_repo_linux: /srv/devatomic/projects/alpha',
+      ].join('\n'),
+      projects: { alpha: tasksFile('alpha', [task({ task_id: 'T-001', current_worker: null })]) },
+      orcaState: {
+        max: {
+          name: 'max',
+          depth: 1,
+          status: 'running',
+          process_exited: false,
+          dir: '/srv/devatomic/projects/alpha/.worktrees/max',
+        },
+      },
+    })
+
+    const board = await adapter.board()
+    expect(board.errors).toHaveLength(1)
+    expect(board.errors[0]).toMatchObject({ projectId: 'alpha', code: 'WORKERS_UNCLAIMED' })
+    expect(board.errors[0]?.message).toContain('max')
+  })
+
+  it('does not report a worker a task already claims, an L0 record, or another repo', async () => {
+    const adapter = await fixture({
+      registry: [
+        'version: 1',
+        'projects:',
+        '  alpha:',
+        '    display_name: alpha shown',
+        '    status: active',
+        '    protected_branch: main',
+        '    execution_repo_linux: /srv/devatomic/projects/alpha',
+      ].join('\n'),
+      projects: { alpha: tasksFile('alpha', [task({ task_id: 'T-001', current_worker: 'max' })]) },
+      orcaState: {
+        max: { depth: 1, status: 'running', dir: '/srv/devatomic/projects/alpha/.worktrees/max' },
+        taj: { depth: 0, status: 'running', dir: '/srv/devatomic/projects/alpha' },
+        other: { depth: 1, status: 'running', dir: '/srv/devatomic/projects/alpha-other/.worktrees/other' },
+        gone: { depth: 1, status: 'running', process_exited: true, dir: '/srv/devatomic/projects/alpha/.worktrees/gone' },
+      },
+    })
+
+    expect((await adapter.board()).errors).toEqual([])
+  })
+
+  it('reports unreadable Orca state instead of silently dropping the cross-check', async () => {
+    const adapter = await fixture({
+      registry: registry(['alpha']),
+      projects: { alpha: tasksFile('alpha', [task({ task_id: 'T-001' })]) },
+      orcaState: 'not json',
+    })
+
+    const board = await adapter.board()
+    expect(board.errors).toHaveLength(1)
+    expect(board.errors[0]).toMatchObject({ projectId: '*', code: 'ORCA_STATE_UNREADABLE' })
   })
 
   it('ignores a worker name that is not a safe file component', async () => {

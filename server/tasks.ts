@@ -4,6 +4,7 @@ import { isStaleEvent, readCapped, readLastEvent } from './orca-events.js'
 import {
   projectIdPattern,
   raphTasksFileSchema,
+  workerNamePattern,
   type BoardColumn,
   type BoardError,
   type BoardProject,
@@ -15,6 +16,7 @@ import {
 
 const MAX_REGISTRY_BYTES = 1024 * 1024
 const MAX_TASKS_BYTES = 8 * 1024 * 1024
+const MAX_STATE_BYTES = 16 * 1024 * 1024
 
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -94,6 +96,7 @@ export class TaskAdapter {
   private async load(): Promise<{ projects: LoadedProject[]; errors: BoardError[] }> {
     const errors: BoardError[] = []
     const registry = await this.readRegistry(errors)
+    const state = await this.readOrcaState(errors)
     const projects: LoadedProject[] = []
 
     for (const [id, entry] of registry) {
@@ -107,6 +110,7 @@ export class TaskAdapter {
       }
       const source = record(entry)
       const tasks = await this.readTasks(id, errors)
+      this.reportUnclaimedWorkers(id, string(source.execution_repo_linux), tasks, state, errors)
       projects.push({
         project: {
           id,
@@ -120,6 +124,70 @@ export class TaskAdapter {
       })
     }
     return { projects, errors }
+  }
+
+  /**
+   * `state.json` is advisory: defect 2 of the plan is that it lists workers as `running`
+   * that exited weeks ago, so it is never a source of run status for a task. It is read
+   * for one purpose — to notice a worker Orca believes is live that no task claims. That
+   * is the signature of work dispatched without the task file being updated, and without
+   * this check the board shows nothing at all while a worker runs.
+   */
+  private async readOrcaState(errors: BoardError[]): Promise<Record<string, unknown>> {
+    let raw: string
+    try {
+      raw = await readCapped(this.config.orcaStatePath, MAX_STATE_BYTES)
+    } catch (error) {
+      // No state file is normal: the daemon may never have run on this machine.
+      if (record(error).code === 'ENOENT') return {}
+      errors.push({
+        projectId: '*',
+        code: 'ORCA_STATE_UNREADABLE',
+        message: `Orca worker state could not be read (${reason(error)}); unclaimed workers are not reported.`,
+      })
+      return {}
+    }
+    try {
+      return record(JSON.parse(raw))
+    } catch (error) {
+      errors.push({
+        projectId: '*',
+        code: 'ORCA_STATE_UNREADABLE',
+        message: `Orca worker state is not valid JSON (${reason(error)}); unclaimed workers are not reported.`,
+      })
+      return {}
+    }
+  }
+
+  /** A worker inside the project's execution repo that no task names is reported, never dropped. */
+  private reportUnclaimedWorkers(
+    id: string,
+    executionRepo: string | null,
+    tasks: BoardTask[],
+    state: Record<string, unknown>,
+    errors: BoardError[],
+  ): void {
+    if (!executionRepo) return
+    const claimed = new Set(tasks.map((task) => task.assignedAgent).filter(Boolean))
+    const unclaimed = Object.entries(state)
+      .filter(([name, value]) => {
+        if (claimed.has(name) || !workerNamePattern.test(name)) return false
+        const entry = record(value)
+        if (!(Number(entry.depth) > 0)) return false
+        if (entry.status !== 'running' || entry.process_exited === true) return false
+        const directory = string(entry.dir) ?? string(entry.workdir)
+        return directory === executionRepo || (directory ?? '').startsWith(`${executionRepo}${path.sep}`)
+      })
+      .map(([name]) => name)
+      .sort()
+    if (unclaimed.length === 0) return
+    errors.push({
+      projectId: id,
+      code: 'WORKERS_UNCLAIMED',
+      message:
+        `Orca reports ${unclaimed.length} worker(s) running in this project that no task claims ` +
+        `(${unclaimed.slice(0, 10).join(', ')}). The task file was not updated when the work was dispatched.`,
+    })
   }
 
   private async readRegistry(errors: BoardError[]): Promise<Array<[string, unknown]>> {
@@ -200,6 +268,12 @@ export class TaskAdapter {
     const tasks: BoardTask[] = []
     for (const task of parsed.data.tasks) {
       const last = await readLastEvent(this.config.orcaEventsDir, task.current_worker)
+      // A claimed worker with no journal entry at all is silence, not activity. Nothing
+      // guarantees a worker ever reports: `orca report` is absent from the worker PATH,
+      // and the launcher's own report line is unreachable while an interactive agent
+      // waits after its turn. Rendering that as a running task is the same lie as
+      // trusting `state.json`, so it is reported stale.
+      const unreported = task.current_worker !== null && last.at === null
       tasks.push({
         id: task.task_id,
         title: task.title,
@@ -216,7 +290,7 @@ export class TaskAdapter {
         qaState: task.qa_state,
         lastEvent: last.event,
         lastEventAt: last.at,
-        stale: isStaleEvent(last.at, this.config.orcaStaleEventMs),
+        stale: unreported || isStaleEvent(last.at, this.config.orcaStaleEventMs),
         updatedAt: task.updated_at,
       })
     }
@@ -227,5 +301,5 @@ export class TaskAdapter {
 
 export type AdapterConfig = Pick<
   import('./config.js').AppConfig,
-  'raphProjectsDir' | 'projectRegistryPath' | 'orcaEventsDir' | 'orcaStaleEventMs'
+  'raphProjectsDir' | 'projectRegistryPath' | 'orcaEventsDir' | 'orcaStaleEventMs' | 'orcaStatePath'
 >
