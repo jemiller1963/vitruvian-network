@@ -168,6 +168,23 @@ INSERT OR IGNORE INTO state_revisions(singleton,revision) VALUES(1,0);
 INSERT OR IGNORE INTO schema_migrations VALUES(2,'phase2-trustworthy-telemetry',datetime('now'));
 `
 
+const phase3 = `
+CREATE TABLE IF NOT EXISTS approval_requests(
+  id INTEGER PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  action TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  command TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  params TEXT NOT NULL,
+  requested_by TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('pending','withdrawn')),
+  withdrawn_at TEXT
+);
+CREATE INDEX IF NOT EXISTS approval_requests_status ON approval_requests(status, id DESC);
+INSERT OR IGNORE INTO schema_migrations VALUES(3,'phase3-control-console',datetime('now'));
+`
+
 export function openDatabase(file: string): Db {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
   const db = new Database(file)
@@ -176,6 +193,7 @@ export function openDatabase(file: string): Db {
   db.pragma('busy_timeout = 5000')
   db.exec(phase1)
   db.transaction(() => db.exec(phase2))()
+  db.transaction(() => db.exec(phase3))()
   return db
 }
 
@@ -186,4 +204,16 @@ export function nextRevision(db: Db): number {
 
 export function currentRevision(db: Db): number {
   return Number((db.prepare('SELECT revision FROM state_revisions WHERE singleton=1').get() as { revision: number }).revision)
+}
+
+/**
+ * One row per console action, including the ones that were refused. `audit_log` has no
+ * actor column, so the identity, the arguments and the outcome live in the JSON payload.
+ */
+export function appendAudit(db: Db, action: string, payload: Record<string, unknown>): void {
+  db.prepare('INSERT INTO audit_log(occurred_at, action, payload) VALUES(?,?,?)').run(
+    new Date().toISOString(),
+    action,
+    JSON.stringify(payload),
+  )
 }

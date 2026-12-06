@@ -2,9 +2,18 @@ import path from 'node:path'
 import fastifyStatic from '@fastify/static'
 import Fastify from 'fastify'
 import { z } from 'zod'
-import { activityQuerySchema, eventQuerySchema, sessionRequestSchema } from '../shared/contracts.js'
+import {
+  activityQuerySchema,
+  approvalRequestInputSchema,
+  consoleSpawnRequestSchema,
+  consoleSteerRequestSchema,
+  eventQuerySchema,
+  projectIdPattern,
+  sessionRequestSchema,
+} from '../shared/contracts.js'
 import { presentedToken, sessionCookie, tokenMatches } from './auth.js'
 import type { AppConfig } from './config.js'
+import { ConsoleAdapter, type ConsoleRun } from './console.js'
 import { currentRevision } from './db.js'
 import type { Db } from './db.js'
 import { OpenClawAdapter } from './openclaw.js'
@@ -20,12 +29,14 @@ export function buildApp({
   openclaw = new OpenClawAdapter(config),
   telemetry = new TelemetryStore(db, config.databasePath),
   tasks = new TaskAdapter(config),
+  orcaConsole = new ConsoleAdapter(config, db),
 }: {
   config: AppConfig
   db: Db
   openclaw?: Pick<OpenClawAdapter, 'configuredAgents'>
   telemetry?: TelemetryStore
   tasks?: Pick<TaskAdapter, 'board' | 'projects'>
+  orcaConsole?: ConsoleAdapter
 }) {
   const app = Fastify({ logger: false, bodyLimit: 65_536 })
   const configuredAgents = async (): Promise<ConfiguredAgent[]> =>
@@ -160,6 +171,75 @@ export function buildApp({
       ? { tasks: [], errors: [], observedAt: new Date().toISOString() }
       : await tasks.board(),
   }))
+
+  // --- The control console ---------------------------------------------------------
+  // Writes go out through `orca-raph`, which owns the allowlist, the provenance flags
+  // and the worker caps. `kill`, `gc` and settings changes are `explicit_user_approval`
+  // in registry.yaml, so they are recorded here as requests and run by the owner.
+
+  /** The token is the only identity there is, so the audit row records its carrier. */
+  const actorOf = (request: { ip: string }) => `api-token@${request.ip}`
+
+  const sendRun = (
+    run: ConsoleRun,
+    request: { id: string },
+    reply: { code(status: number): { send(body: unknown): unknown } },
+  ) => {
+    if (run.ok) return { data: run.result }
+    const status = run.code === 'ORCA_RAPH_REFUSED' ? 422 : 503
+    return reply.code(status).send({
+      error: { code: run.code, message: run.message, requestId: request.id },
+    })
+  }
+
+  app.get('/api/v1/console/workers', async () => ({ data: await orcaConsole.workers() }))
+  app.get('/api/v1/console/settings', async () => ({ data: await orcaConsole.settings() }))
+
+  app.get('/api/v1/console/workers/:id/status', async (request, reply) => {
+    const { id } = agentParams.parse(request.params)
+    return sendRun(await orcaConsole.diagnose('status', id, actorOf(request)), request, reply)
+  })
+
+  app.get('/api/v1/console/workers/:id/logs', async (request, reply) => {
+    const { id } = agentParams.parse(request.params)
+    return sendRun(await orcaConsole.diagnose('logs', id, actorOf(request)), request, reply)
+  })
+
+  app.get('/api/v1/console/validate', async (request, reply) => {
+    const query = z
+      .object({ projectId: z.string().regex(projectIdPattern).optional() })
+      .parse(request.query)
+    return sendRun(await orcaConsole.validate(query.projectId, actorOf(request)), request, reply)
+  })
+
+  app.post('/api/v1/console/spawn', async (request, reply) => {
+    const body = consoleSpawnRequestSchema.parse(request.body)
+    return sendRun(await orcaConsole.spawn(body, actorOf(request)), request, reply)
+  })
+
+  app.post('/api/v1/console/steer', async (request, reply) => {
+    const body = consoleSteerRequestSchema.parse(request.body)
+    return sendRun(await orcaConsole.steer(body, actorOf(request)), request, reply)
+  })
+
+  app.get('/api/v1/console/requests', async () => ({
+    data: { requests: orcaConsole.requests(), observedAt: new Date().toISOString() },
+  }))
+
+  app.post('/api/v1/console/requests', async (request, reply) => {
+    const body = approvalRequestInputSchema.parse(request.body)
+    return reply.code(201).send({ data: orcaConsole.createRequest(body, actorOf(request)) })
+  })
+
+  app.post('/api/v1/console/requests/:id/withdraw', async (request, reply) => {
+    const { id } = z.object({ id: z.coerce.number().int().positive() }).parse(request.params)
+    const withdrawn = orcaConsole.withdrawRequest(id, actorOf(request))
+    return withdrawn
+      ? { data: withdrawn }
+      : reply.code(404).send({
+          error: { code: 'NOT_FOUND', message: 'Approval request not found.', requestId: request.id },
+        })
+  })
 
   app.get('/api/v1/stream', async (request, reply) => {
     reply.hijack()

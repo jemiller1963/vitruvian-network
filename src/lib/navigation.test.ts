@@ -7,6 +7,7 @@ describe('dashboard navigation', () => {
     ['/agents', 'agents'],
     ['/agents/', 'agents'],
     ['/tasks', 'tasks'],
+    ['/console', 'console'],
     ['/log', 'log'],
     ['/council', 'council'],
     ['/meetings', 'meetings'],

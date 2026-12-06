@@ -1,9 +1,12 @@
+import { consoleSettingKeys } from '@shared/contracts'
 import type {
   ActivityMetrics,
   AgentDetail,
   AgentSummary,
   BoardProjects,
   BoardTasks,
+  ConsoleSettings,
+  ConsoleWorkers,
   EventPage,
   MetricSummary,
   MetricValue,
@@ -185,5 +188,19 @@ export function previewResponse(path: string): unknown {
   if (path.startsWith('/telemetry/health')) return previewTelemetry
   if (path.startsWith('/tasks')) return previewBoard
   if (path.startsWith('/projects')) return previewProjects
+  // A preview build has no Orca and no wrapper, so the console shows an empty control plane.
+  if (path.startsWith('/console/workers')) {
+    return { workers: [], errors: [], advisory: true, observedAt } satisfies ConsoleWorkers
+  }
+  if (path.startsWith('/console/requests')) return { requests: [], observedAt }
+  if (path.startsWith('/console/settings')) {
+    return {
+      path: 'fixture-preview',
+      values: consoleSettingKeys.map((key) => ({ key, value: null })),
+      editable: [...consoleSettingKeys],
+      errors: [],
+      observedAt,
+    } satisfies ConsoleSettings
+  }
   throw new Error('Preview capability unavailable')
 }

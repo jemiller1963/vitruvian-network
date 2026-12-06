@@ -37,11 +37,22 @@ function signalProcessTree(child: ChildProcess, signal: NodeJS.Signals) {
   }
 }
 
-export function runCommand(
+export interface CommandOutcome {
+  code: number | null
+  stdout: string
+  stderr: string
+}
+
+/**
+ * Runs a command under the same bounds as `runCommand` but resolves for a non-zero exit,
+ * with stderr kept. The control console needs it: `orca-raph` refuses a call by exiting
+ * non-zero with its reason on stderr, and that reason is what the operator must read.
+ */
+export function execCapture(
   binary: string,
   args: string[],
   options: RunCommandOptions,
-): Promise<string> {
+): Promise<CommandOutcome> {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, args, {
       env: options.env ?? process.env,
@@ -50,6 +61,7 @@ export function runCommand(
     })
 
     const stdout: Buffer[] = []
+    const stderr: Buffer[] = []
     let bufferedBytes = 0
     let terminationError: Error | null = null
     let settled = false
@@ -68,17 +80,17 @@ export function runCommand(
       forceKillTimer.unref()
     }
 
-    const accountOutput = (chunk: Buffer, keep: boolean) => {
+    const accountOutput = (chunk: Buffer, sink: Buffer[]) => {
       bufferedBytes += chunk.length
       if (bufferedBytes > options.maxBufferBytes) {
         terminate('OPENCLAW_COMMAND_OUTPUT_LIMIT')
         return
       }
-      if (keep) stdout.push(chunk)
+      sink.push(chunk)
     }
 
-    child.stdout?.on('data', (chunk: Buffer) => accountOutput(chunk, true))
-    child.stderr?.on('data', (chunk: Buffer) => accountOutput(chunk, false))
+    child.stdout?.on('data', (chunk: Buffer) => accountOutput(chunk, stdout))
+    child.stderr?.on('data', (chunk: Buffer) => accountOutput(chunk, stderr))
 
     const timeoutTimer = setTimeout(
       () => terminate('OPENCLAW_COMMAND_TIMEOUT'),
@@ -102,14 +114,23 @@ export function runCommand(
         reject(terminationError)
         return
       }
-      if (code !== 0) {
-        reject(new Error('OPENCLAW_COMMAND_FAILED'))
-        return
-      }
-
-      resolve(Buffer.concat(stdout).toString('utf8'))
+      resolve({
+        code,
+        stdout: Buffer.concat(stdout).toString('utf8'),
+        stderr: Buffer.concat(stderr).toString('utf8'),
+      })
     })
   })
+}
+
+export async function runCommand(
+  binary: string,
+  args: string[],
+  options: RunCommandOptions,
+): Promise<string> {
+  const outcome = await execCapture(binary, args, options)
+  if (outcome.code !== 0) throw new Error('OPENCLAW_COMMAND_FAILED')
+  return outcome.stdout
 }
 
 export async function runJsonCommand(

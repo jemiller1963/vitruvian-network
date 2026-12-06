@@ -20,6 +20,10 @@ const config = (fixtureIsolation: boolean): AppConfig => ({
   projectRegistryPath: '/path/that/must/not/be/read.yaml',
   orcaEventsDir: '/path/that/must/not/be/read',
   orcaStaleEventMs: 3_600_000,
+  orcaRaphBinary: 'definitely-not-orca-raph',
+  orcaRaphEnvPath: '/path/that/must/not/be/read.env',
+  orcaStatePath: '/path/that/must/not/be/read/state.json',
+  consoleCommandTimeoutMs: 5_000,
 })
 
 describe('collector runtime isolation', () => {

@@ -1,10 +1,9 @@
-import fs from 'node:fs/promises'
 import path from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { isStaleEvent, readCapped, readLastEvent } from './orca-events.js'
 import {
   projectIdPattern,
   raphTasksFileSchema,
-  workerNamePattern,
   type BoardColumn,
   type BoardError,
   type BoardProject,
@@ -16,8 +15,6 @@ import {
 
 const MAX_REGISTRY_BYTES = 1024 * 1024
 const MAX_TASKS_BYTES = 8 * 1024 * 1024
-/** Enough to hold the last event line of a worker journal without reading the whole file. */
-const EVENT_TAIL_BYTES = 64 * 1024
 
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -75,11 +72,6 @@ function column(task: {
   return 'todo'
 }
 
-interface LastEvent {
-  event: string | null
-  at: string | null
-}
-
 interface LoadedProject {
   project: BoardProject
   tasks: BoardTask[]
@@ -133,7 +125,7 @@ export class TaskAdapter {
   private async readRegistry(errors: BoardError[]): Promise<Array<[string, unknown]>> {
     let raw: string
     try {
-      raw = await this.readCapped(this.config.projectRegistryPath, MAX_REGISTRY_BYTES)
+      raw = await readCapped(this.config.projectRegistryPath, MAX_REGISTRY_BYTES)
     } catch (error) {
       errors.push({
         projectId: '*',
@@ -169,7 +161,7 @@ export class TaskAdapter {
     const file = path.join(this.config.raphProjectsDir, id, 'tasks.json')
     let raw: string
     try {
-      raw = await this.readCapped(file, MAX_TASKS_BYTES)
+      raw = await readCapped(file, MAX_TASKS_BYTES)
     } catch (error) {
       // A project with no task file yet is normal and is not an error.
       if (record(error).code === 'ENOENT') return []
@@ -207,7 +199,7 @@ export class TaskAdapter {
 
     const tasks: BoardTask[] = []
     for (const task of parsed.data.tasks) {
-      const last = await this.lastEvent(task.current_worker)
+      const last = await readLastEvent(this.config.orcaEventsDir, task.current_worker)
       tasks.push({
         id: task.task_id,
         title: task.title,
@@ -224,76 +216,13 @@ export class TaskAdapter {
         qaState: task.qa_state,
         lastEvent: last.event,
         lastEventAt: last.at,
-        stale: this.isStale(last.at),
+        stale: isStaleEvent(last.at, this.config.orcaStaleEventMs),
         updatedAt: task.updated_at,
       })
     }
     return tasks
   }
 
-  /**
-   * Live run status from Orca's own event journal. `~/.orca/state.json` is deliberately not
-   * consulted: it holds workers marked `running` that exited weeks ago, so it would report
-   * activity that does not exist.
-   */
-  private async lastEvent(worker: string | null): Promise<LastEvent> {
-    if (!worker || !workerNamePattern.test(worker)) return { event: null, at: null }
-    const file = path.join(this.config.orcaEventsDir, `${worker}.jsonl`)
-    let tail: string
-    try {
-      tail = await this.readTail(file, EVENT_TAIL_BYTES)
-    } catch {
-      return { event: null, at: null }
-    }
-    const lines = tail.split('\n').filter((line) => line.trim())
-    for (const line of lines.reverse()) {
-      try {
-        const entry = record(JSON.parse(line))
-        const event = string(entry.event)
-        if (event) return { event, at: string(entry.timestamp) }
-      } catch {
-        // A truncated final line is expected when reading a tail; keep walking back.
-      }
-    }
-    return { event: null, at: null }
-  }
-
-  /** A worker whose last event is older than the threshold is reported stale, never active. */
-  private isStale(at: string | null): boolean {
-    if (!at) return false
-    const observed = Date.parse(at)
-    if (Number.isNaN(observed)) return false
-    return Date.now() - observed > this.config.orcaStaleEventMs
-  }
-
-  private async readCapped(file: string, limit: number): Promise<string> {
-    const handle = await fs.open(file, 'r')
-    try {
-      const stat = await handle.stat()
-      if (!stat.isFile()) throw Object.assign(new Error('not a regular file'), { code: 'ENOTFILE' })
-      if (stat.size > limit) throw Object.assign(new Error('file too large'), { code: 'EFBIG' })
-      const buffer = Buffer.alloc(stat.size)
-      await handle.read(buffer, 0, stat.size, 0)
-      return buffer.toString('utf8')
-    } finally {
-      await handle.close()
-    }
-  }
-
-  private async readTail(file: string, limit: number): Promise<string> {
-    const handle = await fs.open(file, 'r')
-    try {
-      const stat = await handle.stat()
-      if (!stat.isFile()) throw Object.assign(new Error('not a regular file'), { code: 'ENOTFILE' })
-      const length = Math.min(stat.size, limit)
-      if (length === 0) return ''
-      const buffer = Buffer.alloc(length)
-      await handle.read(buffer, 0, length, stat.size - length)
-      return buffer.toString('utf8')
-    } finally {
-      await handle.close()
-    }
-  }
 }
 
 export type AdapterConfig = Pick<

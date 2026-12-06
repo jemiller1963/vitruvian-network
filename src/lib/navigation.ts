@@ -2,6 +2,7 @@ export const dashboardPaths = {
   deck: '/',
   agents: '/agents',
   tasks: '/tasks',
+  console: '/console',
   log: '/log',
   council: '/council',
   meetings: '/meetings',

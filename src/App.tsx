@@ -7,6 +7,7 @@ import { FixtureDeferredPanel } from '@/components/layout/FixtureDeferredPanel'
 import { CommandDeck } from '@/components/deck/CommandDeck'
 import { AgentProfiles } from '@/components/agents/AgentProfiles'
 import { TaskBoard } from '@/components/tasks/TaskBoard'
+import { ControlConsole } from '@/components/console/ControlConsole'
 import { AiLog } from '@/components/log/AiLog'
 import { Council } from '@/components/council/Council'
 import { MeetingIntelligence } from '@/components/meetings/MeetingIntelligence'
@@ -17,6 +18,7 @@ const tabs = {
   deck: CommandDeck,
   agents: AgentProfiles,
   tasks: TaskBoard,
+  console: ControlConsole,
   log: AiLog,
   council: Council,
   meetings: MeetingIntelligence,

@@ -24,6 +24,10 @@ const config = (): AppConfig => ({
   projectRegistryPath: '/tmp/registry.yaml',
   orcaEventsDir: '/tmp/orca-events',
   orcaStaleEventMs: 3_600_000,
+  orcaRaphBinary: 'definitely-not-orca-raph',
+  orcaRaphEnvPath: '/tmp/orca-raph.env',
+  orcaStatePath: '/tmp/orca-state.json',
+  consoleCommandTimeoutMs: 5_000,
 })
 
 const fakeStore = () => ({

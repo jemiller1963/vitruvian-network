@@ -20,6 +20,12 @@ const schema = z.object({
   projectRegistryPath: z.string(),
   orcaEventsDir: z.string(),
   orcaStaleEventMs: z.coerce.number().int().min(0).max(604_800_000),
+  // The console's only executable: never `orca` itself, so the wrapper's allowlist,
+  // provenance injection and worker caps cannot be bypassed from the web.
+  orcaRaphBinary: z.string(),
+  orcaRaphEnvPath: z.string(),
+  orcaStatePath: z.string(),
+  consoleCommandTimeoutMs: z.coerce.number().int().min(1_000).max(600_000),
 })
 
 export type AppConfig = z.infer<typeof schema>
@@ -52,5 +58,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ),
     orcaEventsDir: path.resolve(env.VITRUVIAN_ORCA_EVENTS_DIR ?? '/home/jem/.orca/events'),
     orcaStaleEventMs: env.VITRUVIAN_ORCA_STALE_EVENT_MS ?? '3600000',
+    orcaRaphBinary: env.VITRUVIAN_ORCA_RAPH_BINARY ?? '/home/jem/.local/bin/orca-raph',
+    orcaRaphEnvPath: path.resolve(
+      env.VITRUVIAN_ORCA_RAPH_ENV ?? '/home/jem/.config/devatomic/orca-raph.env',
+    ),
+    orcaStatePath: path.resolve(env.VITRUVIAN_ORCA_STATE_PATH ?? '/home/jem/.orca/state.json'),
+    consoleCommandTimeoutMs: env.VITRUVIAN_CONSOLE_COMMAND_TIMEOUT_MS ?? '120000',
   })
 }

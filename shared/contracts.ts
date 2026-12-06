@@ -256,3 +256,135 @@ export const raphTasksFileSchema = z.object({
   project_id: z.string().max(100),
   tasks: z.array(raphTaskSchema).default([]),
 })
+
+// --- The control console (Slice 3) -------------------------------------------------
+// Every write goes through `orca-raph`, never `orca`, so the wrapper's allowlist,
+// provenance injection and caps apply. Actions that registry.yaml marks
+// `explicit_user_approval` are recorded as requests here and executed by the owner.
+
+export const consoleBackends = ['cx', 'codex', 'cc', 'claude'] as const
+export type ConsoleBackend = (typeof consoleBackends)[number]
+
+/** Mirrors orca-raph's own `spawn` contract; flags it sets itself are not accepted. */
+export const consoleSpawnRequestSchema = z.object({
+  task: z.string().trim().min(1).max(4000),
+  backend: z.enum(consoleBackends),
+  dir: z.string().trim().min(1).max(4096),
+  baseBranch: z.string().regex(/^[A-Za-z0-9._/-]{1,100}$/).optional(),
+  replyThread: z.string().regex(/^[A-Za-z0-9._:-]{1,100}$/).optional(),
+})
+export type ConsoleSpawnRequest = z.infer<typeof consoleSpawnRequestSchema>
+
+export const consoleSteerRequestSchema = z.object({
+  worker: z.string().regex(workerNamePattern),
+  message: z.string().trim().min(1).max(4000),
+})
+export type ConsoleSteerRequest = z.infer<typeof consoleSteerRequestSchema>
+
+export const consoleDiagnosticSchema = z.object({
+  worker: z.string().regex(workerNamePattern),
+})
+
+/** Keys of orca-raph.env the console may show, and propose a change to. */
+export const consoleSettingKeys = [
+  'ORCA_RAPH_PROJECT_ROOTS',
+  'ORCA_RAPH_PROJECTS_DIR',
+  'ORCA_RAPH_SESSION_PREFIX',
+  'ORCA_RAPH_DEFAULT_SESSION',
+  'ORCA_CANARY_ROOT',
+  'ORCA_WORKER_PATH',
+  'ORCA_TMUX_TMPDIR',
+  'ORCA_TMUX_SESSION',
+] as const
+export type ConsoleSettingKey = (typeof consoleSettingKeys)[number]
+
+/** Actions the console records for the owner instead of running them itself. */
+export const approvalActions = ['kill', 'gc', 'settings'] as const
+export type ApprovalAction = (typeof approvalActions)[number]
+
+export const approvalRequestInputSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('kill'),
+    worker: z.string().regex(workerNamePattern),
+    reason: z.string().trim().min(1).max(500),
+  }),
+  z.object({
+    action: z.literal('gc'),
+    sessionId: z.string().regex(/^[A-Za-z0-9._:-]{1,100}$/).optional(),
+    reason: z.string().trim().min(1).max(500),
+  }),
+  z.object({
+    action: z.literal('settings'),
+    key: z.enum(consoleSettingKeys),
+    value: z.string().trim().min(1).max(500).regex(/^[^\r\n]*$/),
+    reason: z.string().trim().min(1).max(500),
+  }),
+])
+export type ApprovalRequestInput = z.infer<typeof approvalRequestInputSchema>
+
+export const approvalStatuses = ['pending', 'withdrawn'] as const
+export type ApprovalStatus = (typeof approvalStatuses)[number]
+
+export interface ApprovalRequest {
+  id: number
+  createdAt: string
+  action: ApprovalAction
+  summary: string
+  /** The exact command the owner runs to carry the request out. */
+  command: string
+  reason: string
+  status: ApprovalStatus
+  requestedBy: string
+  withdrawnAt: string | null
+}
+
+export interface ConsoleError { code: string; message: string }
+
+/**
+ * One Orca worker as `state.json` records it, with live status from the event journal.
+ * `state.json` is advisory: it holds workers marked running that stopped weeks ago, so
+ * `lastEvent`/`stale` are the live signal and `advisory` says so in the payload.
+ */
+export interface ConsoleWorker {
+  name: string
+  backend: string | null
+  depth: number
+  spawnedBy: string | null
+  orchestrator: string | null
+  sessionId: string | null
+  status: string | null
+  task: string | null
+  dir: string | null
+  workdir: string | null
+  paneId: string | null
+  startedAt: string | null
+  doneReported: boolean
+  processExited: boolean
+  lastEvent: string | null
+  lastEventAt: string | null
+  stale: boolean
+  /** Orca refuses `kill` on an L0 orchestrator entry, so the console must not offer it. */
+  killable: boolean
+}
+
+export interface ConsoleWorkers {
+  workers: ConsoleWorker[]
+  errors: ConsoleError[]
+  advisory: true
+  observedAt: string
+}
+
+export interface ConsoleCommandResult {
+  action: string
+  stdout: string
+  stderr: string
+  ranAt: string
+}
+
+export interface ConsoleSettings {
+  path: string
+  values: Array<{ key: ConsoleSettingKey; value: string | null }>
+  editable: ConsoleSettingKey[]
+  errors: ConsoleError[]
+  observedAt: string
+}
