@@ -42,6 +42,16 @@ const runFlowScript = (
   )
 
 describe('bounded command execution', () => {
+  it('resolves with captured stdout only, excluding interleaved stderr', async () => {
+    const result = await runCommand(
+      process.execPath,
+      ['-e', "process.stderr.write('ignored-stderr'); process.stdout.write('captured-stdout')"],
+      { timeoutMs: 1_000, maxBufferBytes: 10_000 },
+    )
+
+    expect(result).toBe('captured-stdout')
+  })
+
   it('parses bounded JSON output', async () => {
     const result = await runJsonCommand(
       process.execPath,
@@ -85,6 +95,51 @@ describe('bounded command execution', () => {
           { timeoutMs: 300, maxBufferBytes: 10_000 },
         ),
       ).rejects.toThrow('OPENCLAW_COMMAND_TIMEOUT')
+
+      grandchildPid = Number(await fs.readFile(pidPath, 'utf8'))
+
+      for (let attempt = 0; attempt < 20 && isAlive(grandchildPid); attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+
+      expect(isAlive(grandchildPid)).toBe(false)
+    } finally {
+      if (grandchildPid && isAlive(grandchildPid)) {
+        try {
+          process.kill(grandchildPid, 'SIGKILL')
+        } catch {
+          // Best-effort test cleanup only.
+        }
+      }
+
+      await fs.rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('terminates the process group when the buffer cap is exceeded', async () => {
+    if (process.platform === 'win32') return
+
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vitruvian-command-cap-'))
+    const pidPath = path.join(directory, 'child.pid')
+    let grandchildPid: number | null = null
+
+    try {
+      const script = [
+        "const {spawn}=require('node:child_process')",
+        "const fs=require('node:fs')",
+        "const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'})",
+        "fs.writeFileSync(process.argv[1],String(child.pid))",
+        "process.stdout.write('x'.repeat(20000))",
+        "setInterval(()=>{},1000)",
+      ].join(';')
+
+      await expect(
+        runCommand(
+          process.execPath,
+          ['-e', script, pidPath],
+          { timeoutMs: 2_000, maxBufferBytes: 1_000 },
+        ),
+      ).rejects.toThrow('OPENCLAW_COMMAND_OUTPUT_LIMIT')
 
       grandchildPid = Number(await fs.readFile(pidPath, 'utf8'))
 
