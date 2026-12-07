@@ -6,6 +6,11 @@ import { TaskAdapter, type AdapterConfig } from './tasks.js'
 
 const cleanup: Array<() => Promise<void> | void> = []
 
+// Real 40-hex object names: resolveRef rejects anything else, so a placeholder would
+// silently read as "no commit" and the assertions would pass for the wrong reason.
+const HEAD_SHA = 'c'.repeat(40)
+const MAIN_SHA = 'b'.repeat(40)
+
 afterEach(async () => {
   for (const action of cleanup.splice(0).reverse()) await action()
 })
@@ -22,6 +27,11 @@ async function fixture(options: {
   events?: Record<string, string>
   staleMs?: number
   orcaState?: unknown
+  /**
+   * Builds a real repo + linked worktree on disk, registers the worker in Orca state
+   * with that worktree's absolute path, and resolves `__REPO__` in `registry` to it.
+   */
+  repo?: { worker: string; branch: string; head: string; protectedHead?: string }
 } = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vitruvian-tasks-'))
   cleanup.push(() => fs.rm(directory, { recursive: true, force: true }))
@@ -34,7 +44,28 @@ async function fixture(options: {
     orcaStatePath: path.join(directory, 'state.json'),
   }
 
-  if (options.orcaState !== undefined) {
+  const repoPath = path.join(directory, 'repo')
+  if (options.repo) {
+    const { worker, branch, head, protectedHead } = options.repo
+    const gitDir = path.join(repoPath, '.git')
+    const linked = path.join(gitDir, 'worktrees', worker)
+    const worktree = path.join(repoPath, '.worktrees', worker)
+    await fs.mkdir(path.join(gitDir, 'refs', 'heads', path.dirname(branch)), { recursive: true })
+    await fs.writeFile(path.join(gitDir, 'refs', 'heads', branch), `${head}\n`)
+    await fs.writeFile(path.join(gitDir, 'refs', 'heads', 'main'), `${protectedHead ?? MAIN_SHA}\n`)
+    await fs.mkdir(linked, { recursive: true })
+    await fs.writeFile(path.join(linked, 'HEAD'), `ref: refs/heads/${branch}\n`)
+    await fs.writeFile(path.join(linked, 'commondir'), '../..\n')
+    await fs.mkdir(worktree, { recursive: true })
+    await fs.writeFile(path.join(worktree, '.git'), `gitdir: ${linked}\n`)
+    await fs.writeFile(
+      config.orcaStatePath,
+      JSON.stringify({
+        ...(typeof options.orcaState === 'object' && options.orcaState !== null ? options.orcaState : {}),
+        [worker]: { depth: 1, status: 'running', process_exited: false, workdir: worktree },
+      }),
+    )
+  } else if (options.orcaState !== undefined) {
     await fs.writeFile(
       config.orcaStatePath,
       typeof options.orcaState === 'string' ? options.orcaState : JSON.stringify(options.orcaState),
@@ -42,7 +73,7 @@ async function fixture(options: {
   }
 
   if (options.registry !== undefined) {
-    await fs.writeFile(config.projectRegistryPath, options.registry)
+    await fs.writeFile(config.projectRegistryPath, options.registry.replaceAll('__REPO__', repoPath))
   }
   for (const [id, body] of Object.entries(options.projects ?? {})) {
     await fs.mkdir(path.join(config.raphProjectsDir, id), { recursive: true })
@@ -382,5 +413,83 @@ describe('TaskAdapter', () => {
     const board = await adapter.board()
     expect(board.tasks[0]).toMatchObject({ lastEvent: null, lastEventAt: null, columnId: 'doing' })
     expect(board.errors).toEqual([])
+  })
+
+  const derivedRegistry = [
+    'version: 1',
+    'projects:',
+    '  alpha:',
+    '    display_name: alpha shown',
+    '    status: active',
+    '    protected_branch: main',
+    '    execution_repo_linux: __REPO__',
+  ].join('\n')
+
+  it('derives the worker, branch and commit from the worktree when the task file records none', async () => {
+    const adapter = await fixture({
+      registry: derivedRegistry,
+      projects: { alpha: tasksFile('alpha', [task({ task_id: 'T-001', current_worker: null })]) },
+      repo: { worker: 'fin', branch: 'feat/t-001-server-tests', head: HEAD_SHA },
+      events: { fin: `${JSON.stringify({ event: 'heartbeat', timestamp: new Date().toISOString() })}\n` },
+    })
+
+    const board = await adapter.board()
+    expect(board.tasks[0]).toMatchObject({
+      id: 'T-001',
+      columnId: 'doing',
+      assignedAgent: 'fin',
+      branch: 'feat/t-001-server-tests',
+      candidateCommit: HEAD_SHA,
+      runStateDerived: true,
+      lastEvent: 'heartbeat',
+      stale: false,
+    })
+    expect(board.errors).toEqual([])
+  })
+
+  it('prefers what the task file records over the derived run', async () => {
+    const adapter = await fixture({
+      registry: derivedRegistry,
+      projects: {
+        alpha: tasksFile('alpha', [
+          task({ task_id: 'T-001', current_worker: 'recorded', branch: 'feat/t-001-recorded' }),
+        ]),
+      },
+      repo: { worker: 'fin', branch: 'feat/t-001-server-tests', head: HEAD_SHA },
+    })
+
+    expect((await adapter.board()).tasks[0]).toMatchObject({
+      assignedAgent: 'recorded',
+      branch: 'feat/t-001-recorded',
+      runStateDerived: false,
+    })
+  })
+
+  it('reports a worker whose branch names no task instead of joining it to one', async () => {
+    const adapter = await fixture({
+      registry: derivedRegistry,
+      projects: { alpha: tasksFile('alpha', [task({ task_id: 'T-001', current_worker: null })]) },
+      repo: { worker: 'fin', branch: 'scratch/no-task-here', head: HEAD_SHA },
+    })
+
+    const board = await adapter.board()
+    expect(board.tasks[0]).toMatchObject({ columnId: 'todo', assignedAgent: '', runStateDerived: false })
+    expect(board.errors).toHaveLength(1)
+    expect(board.errors[0]).toMatchObject({ code: 'WORKERS_UNCLAIMED' })
+    expect(board.errors[0]?.message).toContain('fin')
+  })
+
+  it('treats a branch still at the protected head as having no candidate commit', async () => {
+    const adapter = await fixture({
+      registry: derivedRegistry,
+      projects: { alpha: tasksFile('alpha', [task({ task_id: 'T-001', current_worker: null })]) },
+      repo: { worker: 'fin', branch: 'feat/t-001-server-tests', head: MAIN_SHA, protectedHead: MAIN_SHA },
+    })
+
+    expect((await adapter.board()).tasks[0]).toMatchObject({
+      columnId: 'doing',
+      assignedAgent: 'fin',
+      candidateCommit: null,
+    })
   })
 })

@@ -47,6 +47,13 @@ export interface Task {
   priority: 'low' | 'medium' | 'high' | 'urgent'
   progress: number
   description: string
+  // Run state, optional because the mock rows and older callers carry none. `branch` and
+  // `candidateCommit` come from Raph's task file when he recorded them and are otherwise
+  // derived from Orca and the worktree; `runStateDerived` says which, so the card can
+  // show that nothing recorded the run rather than implying someone did.
+  branch?: string | null
+  candidateCommit?: string | null
+  runStateDerived?: boolean
 }
 
 export interface LogEntry {

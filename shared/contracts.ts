@@ -179,6 +179,14 @@ export interface BoardTask {
   lastEvent: string | null
   lastEventAt: string | null
   stale: boolean
+  branch: string | null
+  candidateCommit: string | null
+  /**
+   * True when the run fields above came from Orca and the worktree rather than from the
+   * task file. The distinction is shown, never hidden: it is the difference between
+   * "the orchestrator recorded this" and "nobody did, so the board worked it out".
+   */
+  runStateDerived: boolean
   updatedAt: string | null
 }
 
@@ -246,6 +254,11 @@ export const raphTaskSchema = z.object({
   priority: trimmedOrNull,
   acceptance_criteria: z.array(z.string().max(2000)).catch([]).default([]),
   current_worker: trimmedOrNull,
+  // Run state Raph may record. When absent the board derives it from Orca and the
+  // worktree's refs instead, so a task file that was never updated still shows the run.
+  branch: trimmedOrNull,
+  candidate_commit: trimmedOrNull,
+  baseline_sha: trimmedOrNull,
   blocker: trimmedOrNull,
   owner_decision_required: z.boolean().catch(false).default(false),
   qa_state: trimmedOrNull,

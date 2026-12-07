@@ -51,6 +51,19 @@ export function TaskCard({ task, onDragStart }: TaskCardProps) {
           <span className={`w-2 h-2 rounded-full ${config.color}`} />
           <span className="text-xs text-dvn-text-muted capitalize">{task.priority}</span>
         </div>
+        {(task.branch || task.candidateCommit) && (
+          <div className="mt-2 flex items-center gap-2 text-xs text-dvn-text-muted">
+            {task.branch && <span className="font-mono truncate">{task.branch}</span>}
+            {task.candidateCommit && (
+              <span className="font-mono text-dvn-text-primary">{task.candidateCommit.slice(0, 7)}</span>
+            )}
+            {task.runStateDerived && (
+              <span title="Derived from Orca and the worktree: the task file does not record this run.">
+                · derived
+              </span>
+            )}
+          </div>
+        )}
         {task.columnId === 'doing' && (
           <div className="mt-3">
             <div className="flex items-center justify-between text-xs mb-1">

@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { isStaleEvent, readCapped, readLastEvent } from './orca-events.js'
+import { readWorktreeRun, resolveRef } from './worktree.js'
 import {
   projectIdPattern,
   raphTasksFileSchema,
@@ -74,6 +75,12 @@ function column(task: {
   return 'todo'
 }
 
+interface DerivedRun {
+  worker: string
+  branch: string
+  head: string | null
+}
+
 interface LoadedProject {
   project: BoardProject
   tasks: BoardTask[]
@@ -109,8 +116,14 @@ export class TaskAdapter {
         continue
       }
       const source = record(entry)
-      const tasks = await this.readTasks(id, errors)
-      this.reportUnclaimedWorkers(id, string(source.execution_repo_linux), tasks, state, errors)
+      const executionRepo = string(source.execution_repo_linux)
+      const workers = this.projectWorkers(executionRepo, state)
+      const { runs, unjoined } = await this.deriveRuns(workers)
+      const protectedHead = executionRepo
+        ? await resolveRef(path.join(executionRepo, '.git'), string(source.protected_branch) ?? 'main')
+        : null
+      const tasks = await this.readTasks(id, runs, protectedHead, errors)
+      this.reportUnclaimedWorkers(id, unjoined, tasks, errors)
       projects.push({
         project: {
           id,
@@ -159,37 +172,82 @@ export class TaskAdapter {
     }
   }
 
-  /** A worker inside the project's execution repo that no task names is reported, never dropped. */
-  private reportUnclaimedWorkers(
-    id: string,
+  /**
+   * Workers Orca believes are live inside this project's execution repo. `state.json`
+   * is advisory about *status* (defect 2: it lists workers that exited weeks ago), so a
+   * record only ever nominates a worker to look at; the worktree and the event journal
+   * decide what is true about it.
+   */
+  private projectWorkers(
     executionRepo: string | null,
-    tasks: BoardTask[],
     state: Record<string, unknown>,
-    errors: BoardError[],
-  ): void {
-    if (!executionRepo) return
-    const claimed = new Set(tasks.map((task) => task.assignedAgent).filter(Boolean))
-    const unclaimed = Object.entries(state)
+  ): Array<[string, Record<string, unknown>]> {
+    if (!executionRepo) return []
+    return Object.entries(state)
       .filter(([name, value]) => {
-        if (claimed.has(name) || !workerNamePattern.test(name)) return false
+        if (!workerNamePattern.test(name)) return false
         const entry = record(value)
         if (!(Number(entry.depth) > 0)) return false
         // Not just `running`: a worker that went quiet is marked `blocked`, which is
-        // exactly the case this warning exists for — work dispatched, nobody claiming
-        // it, and now stalled. Only an accounted-for run is skipped.
+        // exactly the case this exists for — work dispatched and now stalled. Only an
+        // accounted-for run is skipped.
         if (entry.status === 'done' || entry.status === 'dead' || entry.process_exited === true) return false
         const directory = string(entry.dir) ?? string(entry.workdir)
         return directory === executionRepo || (directory ?? '').startsWith(`${executionRepo}${path.sep}`)
       })
-      .map(([name]) => name)
-      .sort()
-    if (unclaimed.length === 0) return
+      .map(([name, value]): [string, Record<string, unknown>] => [name, record(value)])
+      .sort(([a], [b]) => a.localeCompare(b))
+  }
+
+  /**
+   * Join live workers to tasks through the branch their worktree is on. The task file
+   * is authoritative for what a task *is* and for every judgement about it; which
+   * worker is running it, on what branch, at what commit are observations the execution
+   * system already holds, and transcribing them by hand is the step that keeps being
+   * missed. A worker whose branch does not yield a task id is returned unjoined so it
+   * can be reported rather than disappear.
+   */
+  private async deriveRuns(
+    workers: Array<[string, Record<string, unknown>]>,
+  ): Promise<{ runs: Map<string, DerivedRun>; unjoined: string[] }> {
+    const runs = new Map<string, DerivedRun>()
+    const unjoined: string[] = []
+    for (const [name, entry] of workers) {
+      const worktree = string(entry.workdir) ?? string(entry.dir)
+      const run = worktree ? await readWorktreeRun(worktree) : null
+      // Two workers on one task is not a join the board can resolve, so the first wins
+      // and the rest are reported: silently preferring one would hide a real conflict.
+      if (!run || runs.has(run.taskId)) {
+        unjoined.push(name)
+        continue
+      }
+      runs.set(run.taskId, { worker: name, branch: run.branch, head: run.head })
+    }
+    return { runs, unjoined }
+  }
+
+  /**
+   * A live worker that no task claims is reported, never dropped. "Claims" means either
+   * way a task can own a worker: named in the file's `current_worker`, or joined to it
+   * through the branch. A name Raph recorded is authoritative even when the branch join
+   * fails, so the file's claim is checked here rather than inside the derivation.
+   */
+  private reportUnclaimedWorkers(
+    id: string,
+    unjoined: string[],
+    tasks: BoardTask[],
+    errors: BoardError[],
+  ): void {
+    const claimed = new Set(tasks.map((task) => task.assignedAgent).filter(Boolean))
+    unjoined = unjoined.filter((name) => !claimed.has(name))
+    if (unjoined.length === 0) return
     errors.push({
       projectId: id,
       code: 'WORKERS_UNCLAIMED',
       message:
-        `Orca reports ${unclaimed.length} unfinished worker(s) in this project that no task claims ` +
-        `(${unclaimed.slice(0, 10).join(', ')}). The task file was not updated when the work was dispatched.`,
+        `Orca reports ${unjoined.length} unfinished worker(s) in this project that no task claims ` +
+        `(${unjoined.slice(0, 10).join(', ')}). Their branch does not name a task, so the work ` +
+        `cannot be shown on a card.`,
     })
   }
 
@@ -228,7 +286,12 @@ export class TaskAdapter {
     return Object.entries(projects)
   }
 
-  private async readTasks(id: string, errors: BoardError[]): Promise<BoardTask[]> {
+  private async readTasks(
+    id: string,
+    runs: Map<string, DerivedRun>,
+    protectedHead: string | null,
+    errors: BoardError[],
+  ): Promise<BoardTask[]> {
     const file = path.join(this.config.raphProjectsDir, id, 'tasks.json')
     let raw: string
     try {
@@ -270,18 +333,26 @@ export class TaskAdapter {
 
     const tasks: BoardTask[] = []
     for (const task of parsed.data.tasks) {
-      const last = await readLastEvent(this.config.orcaEventsDir, task.current_worker)
+      // A value Raph recorded always wins: the derivation fills gaps, it does not
+      // overrule the orchestrator.
+      const run = runs.get(task.task_id) ?? null
+      const worker = task.current_worker ?? run?.worker ?? null
+      const runStateDerived = task.current_worker === null && run !== null
+      // A commit is only a candidate once the branch has moved off the protected
+      // branch; equal heads mean the branch exists and nothing has landed on it.
+      const head = run?.head && run.head !== protectedHead ? run.head : null
+      const last = await readLastEvent(this.config.orcaEventsDir, worker)
       // A claimed worker with no journal entry at all is silence, not activity. Nothing
       // guarantees a worker ever reports: `orca report` is absent from the worker PATH,
       // and the launcher's own report line is unreachable while an interactive agent
       // waits after its turn. Rendering that as a running task is the same lie as
       // trusting `state.json`, so it is reported stale.
-      const unreported = task.current_worker !== null && last.at === null
+      const unreported = worker !== null && last.at === null
       tasks.push({
         id: task.task_id,
         title: task.title,
-        columnId: column(task),
-        assignedAgent: task.current_worker ?? '',
+        columnId: column({ ...task, current_worker: worker }),
+        assignedAgent: worker ?? '',
         priority: priority(task.priority),
         progress: Math.round(task.progress),
         description: task.acceptance_criteria.join('\n'),
@@ -294,6 +365,9 @@ export class TaskAdapter {
         lastEvent: last.event,
         lastEventAt: last.at,
         stale: unreported || isStaleEvent(last.at, this.config.orcaStaleEventMs),
+        branch: task.branch ?? run?.branch ?? null,
+        candidateCommit: task.candidate_commit ?? head,
+        runStateDerived,
         updatedAt: task.updated_at,
       })
     }
