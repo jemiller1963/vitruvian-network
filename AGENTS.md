@@ -76,3 +76,12 @@ Use these instructions for all work in this repo unless the user explicitly asks
 - `dist/index.html` is a Vite build artifact — prefer `npm run build` over manually editing it.
 - Add any special instructions for monorepos or nested packages here.
 - Add any codegen, migration, or release notes here.
+
+## Local run harness
+
+`tools/run-vitruvian-network/` builds and launches a throwaway instance that
+cannot collide with the production unit: its own port, its own build output in
+`/tmp/vitruvian-run/dist`, a fresh database on every start, and either no
+collectors or collectors pointed at fixture data. Read
+`tools/run-vitruvian-network/README.md` before running the app by hand —
+`npm run build`, `npm run dev` and `npm run start:api` all touch production.
