@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  execCapture,
   runCommand,
   runFlowListCommand,
   runJsonCommand,
@@ -159,6 +160,162 @@ describe('bounded command execution', () => {
 
       await fs.rm(directory, { recursive: true, force: true })
     }
+  })
+})
+
+describe('execCapture contract', () => {
+  it('resolves for a non-zero exit, keeping stdout and stderr, while runCommand rejects the same command', async () => {
+    const script = "process.stdout.write('did-something'); process.stderr.write('refused: bad input'); process.exit(3)"
+    const options = { timeoutMs: 1_000, maxBufferBytes: 10_000 }
+
+    const outcome = await execCapture(process.execPath, ['-e', script], options)
+    expect(outcome).toEqual({ code: 3, stdout: 'did-something', stderr: 'refused: bad input' })
+
+    await expect(
+      runCommand(process.execPath, ['-e', script], options),
+    ).rejects.toThrow('OPENCLAW_COMMAND_FAILED')
+  })
+
+  it('resolves with code 0 and both streams captured separately, uninterleaved', async () => {
+    const outcome = await execCapture(
+      process.execPath,
+      ['-e', "process.stdout.write('out-only'); process.stderr.write('err-only')"],
+      { timeoutMs: 1_000, maxBufferBytes: 10_000 },
+    )
+
+    expect(outcome).toEqual({ code: 0, stdout: 'out-only', stderr: 'err-only' })
+  })
+
+  it('rejects with OPENCLAW_COMMAND_OUTPUT_LIMIT when only stderr exceeds the buffer cap', async () => {
+    await expect(
+      execCapture(
+        process.execPath,
+        ['-e', 'process.stderr.write("x".repeat(20000))'],
+        { timeoutMs: 1_000, maxBufferBytes: 1_000 },
+      ),
+    ).rejects.toThrow('OPENCLAW_COMMAND_OUTPUT_LIMIT')
+  })
+
+  it('rejects with OPENCLAW_COMMAND_OUTPUT_LIMIT when stdout and stderr are each under the cap but exceed it combined', async () => {
+    await expect(
+      execCapture(
+        process.execPath,
+        ['-e', 'process.stdout.write("x".repeat(700)); process.stderr.write("y".repeat(700))'],
+        { timeoutMs: 1_000, maxBufferBytes: 1_000 },
+      ),
+    ).rejects.toThrow('OPENCLAW_COMMAND_OUTPUT_LIMIT')
+  })
+
+  it('rejects rather than resolving with a partial CommandOutcome when the buffer cap is exceeded', async () => {
+    let outcome: unknown
+
+    const run = (async () => {
+      outcome = await execCapture(
+        process.execPath,
+        ['-e', 'process.stdout.write("x".repeat(20000))'],
+        { timeoutMs: 1_000, maxBufferBytes: 1_000 },
+      )
+    })()
+
+    await expect(run).rejects.toThrow('OPENCLAW_COMMAND_OUTPUT_LIMIT')
+    expect(outcome).toBeUndefined()
+  })
+
+  it('rejects with OPENCLAW_COMMAND_TIMEOUT and terminates the whole process group', async () => {
+    if (process.platform === 'win32') return
+
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vitruvian-exec-capture-'))
+    const pidPath = path.join(directory, 'child.pid')
+    let childPid: number | null = null
+    let grandchildPid: number | null = null
+
+    try {
+      const script = [
+        "const {spawn}=require('node:child_process')",
+        "const fs=require('node:fs')",
+        "const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'})",
+        "fs.writeFileSync(process.argv[1], process.pid + ',' + child.pid)",
+        "setInterval(()=>{},1000)",
+      ].join(';')
+
+      await expect(
+        execCapture(
+          process.execPath,
+          ['-e', script, pidPath],
+          { timeoutMs: 300, maxBufferBytes: 10_000 },
+        ),
+      ).rejects.toThrow('OPENCLAW_COMMAND_TIMEOUT')
+
+      const pids = (await fs.readFile(pidPath, 'utf8')).split(',').map(Number)
+      ;[childPid, grandchildPid] = pids
+
+      for (
+        let attempt = 0;
+        attempt < 20 && (isAlive(childPid) || isAlive(grandchildPid));
+        attempt += 1
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+
+      expect(isAlive(childPid)).toBe(false)
+      expect(isAlive(grandchildPid)).toBe(false)
+    } finally {
+      for (const pid of [childPid, grandchildPid]) {
+        if (pid && isAlive(pid)) {
+          try {
+            process.kill(pid, 'SIGKILL')
+          } catch {
+            // Best-effort test cleanup only.
+          }
+        }
+      }
+
+      await fs.rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects with OPENCLAW_COMMAND_SPAWN_FAILED when the binary does not exist', async () => {
+    await expect(
+      execCapture(
+        path.join(os.tmpdir(), 'vitruvian-no-such-binary-xyz'),
+        [],
+        { timeoutMs: 1_000, maxBufferBytes: 1_000 },
+      ),
+    ).rejects.toThrow('OPENCLAW_COMMAND_SPAWN_FAILED')
+  })
+
+  it('settles exactly once: a timeout rejection is not followed by a later resolution', async () => {
+    if (process.platform === 'win32') return
+
+    let settlementCount = 0
+    let lastOutcome: 'resolved' | 'rejected' | null = null
+
+    const promise = execCapture(
+      process.execPath,
+      ['-e', 'setInterval(()=>{},1000)'],
+      { timeoutMs: 100, maxBufferBytes: 10_000 },
+    )
+
+    promise.then(
+      () => {
+        settlementCount += 1
+        lastOutcome = 'resolved'
+      },
+      () => {
+        settlementCount += 1
+        lastOutcome = 'rejected'
+      },
+    )
+
+    await expect(promise).rejects.toThrow('OPENCLAW_COMMAND_TIMEOUT')
+
+    // Flush the microtask queue and one timer tick so a redundant settlement
+    // attempt, if the `settled` guard did not exist, would have a chance to run.
+    await new Promise((resolve) => setImmediate(resolve))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(settlementCount).toBe(1)
+    expect(lastOutcome).toBe('rejected')
   })
 })
 
