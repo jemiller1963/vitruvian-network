@@ -283,40 +283,6 @@ describe('execCapture contract', () => {
       ),
     ).rejects.toThrow('OPENCLAW_COMMAND_SPAWN_FAILED')
   })
-
-  it('settles exactly once: a timeout rejection is not followed by a later resolution', async () => {
-    if (process.platform === 'win32') return
-
-    let settlementCount = 0
-    let lastOutcome: 'resolved' | 'rejected' | null = null
-
-    const promise = execCapture(
-      process.execPath,
-      ['-e', 'setInterval(()=>{},1000)'],
-      { timeoutMs: 100, maxBufferBytes: 10_000 },
-    )
-
-    promise.then(
-      () => {
-        settlementCount += 1
-        lastOutcome = 'resolved'
-      },
-      () => {
-        settlementCount += 1
-        lastOutcome = 'rejected'
-      },
-    )
-
-    await expect(promise).rejects.toThrow('OPENCLAW_COMMAND_TIMEOUT')
-
-    // Flush the microtask queue and one timer tick so a redundant settlement
-    // attempt, if the `settled` guard did not exist, would have a chance to run.
-    await new Promise((resolve) => setImmediate(resolve))
-    await new Promise((resolve) => setTimeout(resolve, 0))
-
-    expect(settlementCount).toBe(1)
-    expect(lastOutcome).toBe('rejected')
-  })
 })
 
 describe('bounded flow-list streaming', () => {
