@@ -43,10 +43,14 @@ export function TaskCard({ task, onDragStart }: TaskCardProps) {
         onClick={handleClick}
         className={`glass-card p-4 cursor-pointer hover:scale-[1.02] transition-all duration-200 ${config.border}`}
       >
-        <div className="flex items-start justify-between gap-2 mb-2">
-          <h4 className="text-sm font-medium text-dvn-text-primary leading-snug">{task.title}</h4>
-          <span className="flex-shrink-0 text-base">{task.assignedAgent}</span>
+        {/* The id leads the card and sits in the same place on every one of them:
+            it is how a task named elsewhere — in a report, a commit, a message —
+            is found in a column without opening each card in turn. */}
+        <div className="flex items-start justify-between gap-2 mb-1">
+          <span className="font-mono text-xs text-dvn-text-secondary">#{task.id}</span>
+          <span className="flex-shrink-0 text-base leading-none">{task.assignedAgent}</span>
         </div>
+        <h4 className="text-sm font-medium text-dvn-text-primary leading-snug mb-2">{task.title}</h4>
         <div className="flex items-center gap-2">
           <span className={`w-2 h-2 rounded-full ${config.color}`} />
           <span className="text-xs text-dvn-text-muted capitalize">{task.priority}</span>
