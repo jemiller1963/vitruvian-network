@@ -355,6 +355,11 @@ export class TaskAdapter {
         title: task.title,
         columnId: column({ ...task, current_worker: worker }),
         assignedAgent: worker ?? '',
+        // A recorded assignee always wins. The worker is the fallback, not the source:
+        // whoever is executing the task holds it, but when the run ends the name goes
+        // with it, so the two are reported apart.
+        assignee: task.assignee ?? worker,
+        assigneeDerived: task.assignee === null && worker !== null,
         priority: priority(task.priority),
         progress: Math.round(task.progress),
         description: task.acceptance_criteria.join('\n'),

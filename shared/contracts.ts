@@ -167,6 +167,19 @@ export interface BoardTask {
   title: string
   columnId: BoardColumn
   assignedAgent: string
+  /**
+   * Who holds the task — a person, an agent, or the owner — as the task file records it,
+   * or null when nothing does. This is deliberately not `assignedAgent`: that field is
+   * the worker running the task right now, so it is empty for every task nobody is
+   * executing, which is most of them. An assignee survives the run ending.
+   */
+  assignee: string | null
+  /**
+   * True when `assignee` came from the live worker rather than the task file's own
+   * `assignee`. Same distinction as `runStateDerived`: a name the orchestrator recorded
+   * is not the same claim as one the board worked out.
+   */
+  assigneeDerived: boolean
   priority: TaskPriority
   progress: number
   description: string
@@ -260,6 +273,12 @@ export const raphTaskSchema = z.object({
   priority: trimmedOrNull,
   acceptance_criteria: z.array(z.string().max(2000)).catch([]).default([]),
   current_worker: trimmedOrNull,
+  /**
+   * Who the task belongs to, independent of whether anything is running it: the owner,
+   * an agent, a person. Unset is not "nobody" — it is "not recorded", which the board
+   * says rather than guessing.
+   */
+  assignee: trimmedOrNull,
   // Run state Raph may record. When absent the board derives it from Orca and the
   // worktree's refs instead, so a task file that was never updated still shows the run.
   branch: trimmedOrNull,

@@ -167,6 +167,31 @@ describe('TaskAdapter', () => {
     expect((await adapter.projects()).projects[0]).toMatchObject({ displayName: 'gamma' })
   })
 
+  it('reports the recorded assignee, and falls back to the worker as derived', async () => {
+    const adapter = await fixture({
+      registry: registry(['alpha']),
+      projects: {
+        alpha: tasksFile('alpha', [
+          task({ task_id: 'recorded', assignee: 'owner' }),
+          // A recorded assignee is not overruled by whoever happens to be running it.
+          task({ task_id: 'both', assignee: 'owner', current_worker: 'max' }),
+          task({ task_id: 'worker-only', current_worker: 'max' }),
+          task({ task_id: 'neither' }),
+          task({ task_id: 'blank', assignee: '   ' }),
+        ]),
+      },
+    })
+
+    const board = await adapter.board()
+    const byId = Object.fromEntries(board.tasks.map((item) => [item.id, item]))
+    expect(byId.recorded).toMatchObject({ assignee: 'owner', assigneeDerived: false })
+    expect(byId.both).toMatchObject({ assignee: 'owner', assigneeDerived: false, assignedAgent: 'max' })
+    expect(byId['worker-only']).toMatchObject({ assignee: 'max', assigneeDerived: true })
+    // Unrecorded is reported as unrecorded: the board never invents a holder.
+    expect(byId.neither).toMatchObject({ assignee: null, assigneeDerived: false })
+    expect(byId.blank).toMatchObject({ assignee: null, assigneeDerived: false })
+  })
+
   it('derives the column from the fields Raph maintains, not from status', async () => {
     const adapter = await fixture({
       registry: registry(['alpha']),

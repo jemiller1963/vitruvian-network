@@ -61,6 +61,12 @@ export interface Task {
   projectId?: string
   projectName?: string
   updatedAt?: string | null
+  // Who holds the task, shown beside the id on the card face. Distinct from
+  // `assignedAgent`, which is only the worker running it now: an assignee outlives the
+  // run, and `assigneeDerived` says when the board took the name from a live worker
+  // because the task file recorded none.
+  assignee?: string | null
+  assigneeDerived?: boolean
 }
 
 export interface LogEntry {

@@ -62,8 +62,31 @@ export function TaskCard({ task, accent, onDragStart }: TaskCardProps) {
             it is how a task named elsewhere — in a report, a commit, a message —
             is found in a column without opening each card in turn. */}
         <div className="flex items-start justify-between gap-2 mb-1">
-          <span className="font-mono text-xs text-dvn-text-secondary">#{task.id}</span>
-          <span className="flex-shrink-0 text-base leading-none">{task.assignedAgent}</span>
+          <div className="flex items-baseline gap-1.5 min-w-0">
+            <span className="font-mono text-xs text-dvn-text-secondary flex-shrink-0">#{task.id}</span>
+            {/* Who holds it, next to the id: the pair answers "which task" and "whose"
+                in one glance, so scanning a column for your own work needs no clicks.
+                Nothing is shown when nothing records an assignee — an empty chip would
+                read as "nobody", which is a different claim from "not recorded". */}
+            {task.assignee && (
+              <span
+                className={`text-xs px-1.5 py-0.5 rounded bg-white/10 truncate ${
+                  task.assigneeDerived ? 'italic text-dvn-text-muted' : 'text-dvn-text-secondary'
+                }`}
+                title={
+                  task.assigneeDerived
+                    ? `Assigned to ${task.assignee} — derived from the live worker; the task file records no assignee.`
+                    : `Assigned to ${task.assignee}`
+                }
+              >
+                {task.assignee}
+              </span>
+            )}
+          </div>
+          {/* The worker glyph, only when it is not already the assignee chip above. */}
+          {task.assignedAgent && task.assignedAgent !== task.assignee && (
+            <span className="flex-shrink-0 text-base leading-none">{task.assignedAgent}</span>
+          )}
         </div>
         <h4 className="text-sm font-medium text-dvn-text-primary leading-snug mb-2">{task.title}</h4>
         <div className="flex items-center gap-2">
@@ -116,6 +139,13 @@ export function TaskCard({ task, accent, onDragStart }: TaskCardProps) {
                 {columnLabels[task.columnId]}
               </span>
               <span className="text-xs text-dvn-text-muted font-mono">#{task.id}</span>
+              {task.assignee && (
+                <span className="text-xs px-2 py-0.5 rounded-full bg-white/10 text-dvn-text-secondary">
+                  {task.assigneeDerived
+                    ? `${task.assignee} · derived`
+                    : task.assignee}
+                </span>
+              )}
               {task.projectName && (
                 <span className="text-xs px-2 py-0.5 rounded-full bg-white/10 text-dvn-text-secondary inline-flex items-center gap-1.5">
                   <span className={`w-2 h-2 rounded-full ${band.dot}`} />
@@ -123,6 +153,13 @@ export function TaskCard({ task, accent, onDragStart }: TaskCardProps) {
                 </span>
               )}
             </div>
+
+            {task.assigneeDerived && (
+              <p className="text-xs text-dvn-text-muted">
+                The assignee is the worker currently running this task; the task file
+                records no assignee of its own.
+              </p>
+            )}
 
             {/* The age of the record, not of the reading. A board that polls every few
                 seconds looks live whatever it shows; for a project whose task file is
