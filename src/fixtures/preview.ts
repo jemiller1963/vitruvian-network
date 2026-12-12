@@ -127,8 +127,8 @@ export const previewProjects: BoardProjects = {
     // per-project colour band on a card, and the filter bar, which hides itself when there
     // is only one project to choose between.
     {
-      id: 'inked2gether',
-      displayName: 'Inked2gether',
+      id: 'fixture-second-project',
+      displayName: 'Second Project',
       status: 'active',
       protectedBranch: 'main',
       executionRepo: null,
@@ -201,8 +201,8 @@ export const previewBoard: BoardTasks = {
       priority: 'high',
       progress: 0,
       description: 'FIXTURE_PREVIEW',
-      projectId: 'inked2gether',
-      projectName: 'Inked2gether',
+      projectId: 'fixture-second-project',
+      projectName: 'Second Project',
       epicId: 'M1',
       rawStatus: 'READY',
       blocker: null,

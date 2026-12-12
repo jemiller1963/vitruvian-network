@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { projectPalette, unknownProjectAccent } from './projects'
 
-const ids = ['vitruvian-network', 'inked2gether', 'devatomic-platform', 'heartlines']
+const ids = ['alpha', 'beta', 'gamma', 'delta']
 
 describe('projectPalette', () => {
   it('gives every project a colour', () => {

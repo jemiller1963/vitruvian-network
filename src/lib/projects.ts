@@ -4,7 +4,7 @@
  * Two properties are wanted at once and a bare hash gives only the first:
  *
  *  - **stable** — a project keeps its colour between reloads and between sessions, so
- *    "the violet ones are Inked2gether" stays learnable. That rules out assigning by
+ *    "the violet ones are the platform's" stays learnable. That rules out assigning by
  *    position in the project list, which shifts the moment a project is added.
  *  - **distinct** — no two projects on the board share a colour, or the band answers
  *    nothing. A hash alone cannot promise this: two ids can land on the same bucket.
