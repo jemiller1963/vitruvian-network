@@ -1,17 +1,29 @@
 import type { Task } from '@/data/mock'
 import { TaskCard } from './TaskCard'
+import type { ProjectAccent } from '@/lib/projects'
 
 interface KanbanColumnProps {
   id: string
   title: string
   tasks: Task[]
   accent: string
+  /** Project colours keyed by project id; absent for callers with no projects (the mocks). */
+  projectAccents?: Map<string, ProjectAccent>
   onDragStart?: (e: React.DragEvent, taskId: string) => void
   onDragOver?: (e: React.DragEvent) => void
   onDrop?: (e: React.DragEvent, columnId: string) => void
 }
 
-export function KanbanColumn({ id, title, tasks, accent, onDragStart, onDragOver, onDrop }: KanbanColumnProps) {
+export function KanbanColumn({
+  id,
+  title,
+  tasks,
+  accent,
+  projectAccents,
+  onDragStart,
+  onDragOver,
+  onDrop,
+}: KanbanColumnProps) {
   return (
     <div
       onDragOver={onDragOver}
@@ -29,7 +41,12 @@ export function KanbanColumn({ id, title, tasks, accent, onDragStart, onDragOver
       </div>
       <div className="space-y-3">
         {tasks.map((task) => (
-          <TaskCard key={task.id} task={task} onDragStart={onDragStart} />
+          <TaskCard
+            key={`${task.projectId ?? ''}:${task.id}`}
+            task={task}
+            accent={task.projectId ? projectAccents?.get(task.projectId) : undefined}
+            onDragStart={onDragStart}
+          />
         ))}
       </div>
     </div>

@@ -122,12 +122,13 @@ export class TaskAdapter {
       const protectedHead = executionRepo
         ? await resolveRef(path.join(executionRepo, '.git'), string(source.protected_branch) ?? 'main')
         : null
-      const tasks = await this.readTasks(id, runs, protectedHead, errors)
+      const displayName = string(source.display_name) ?? id
+      const tasks = await this.readTasks(id, displayName, runs, protectedHead, errors)
       this.reportUnclaimedWorkers(id, unjoined, tasks, errors)
       projects.push({
         project: {
           id,
-          displayName: string(source.display_name) ?? id,
+          displayName,
           status: string(source.status),
           protectedBranch: string(source.protected_branch),
           executionRepo: string(source.execution_repo_linux),
@@ -288,6 +289,7 @@ export class TaskAdapter {
 
   private async readTasks(
     id: string,
+    displayName: string,
     runs: Map<string, DerivedRun>,
     protectedHead: string | null,
     errors: BoardError[],
@@ -357,6 +359,7 @@ export class TaskAdapter {
         progress: Math.round(task.progress),
         description: task.acceptance_criteria.join('\n'),
         projectId: id,
+        projectName: displayName,
         epicId: task.epic_id,
         rawStatus: task.status,
         blocker: task.blocker,

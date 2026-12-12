@@ -171,6 +171,12 @@ export interface BoardTask {
   progress: number
   description: string
   projectId: string
+  /**
+   * The registry's `display_name` for `projectId`, carried on the task so the board can
+   * label and group by project from one read. Both endpoints come from a single load, and
+   * a second request for names could disagree with the tasks it is labelling.
+   */
+  projectName: string
   epicId: string | null
   rawStatus: string
   blocker: string | null

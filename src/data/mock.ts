@@ -54,6 +54,13 @@ export interface Task {
   branch?: string | null
   candidateCommit?: string | null
   runStateDerived?: boolean
+  // Which project the row came from. Optional for the same reason as the run fields above:
+  // the mock rows carry none. `projectId` keys the card's colour band, `projectName` labels
+  // it, and `updatedAt` is the age of the record — for a project whose task file nothing
+  // updates automatically, that age is the only honest freshness signal a card can give.
+  projectId?: string
+  projectName?: string
+  updatedAt?: string | null
 }
 
 export interface LogEntry {

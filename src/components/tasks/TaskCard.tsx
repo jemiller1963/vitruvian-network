@@ -2,9 +2,15 @@ import { useState } from 'react'
 import type { Task } from '@/data/mock'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
+import { unknownProjectAccent, type ProjectAccent } from '@/lib/projects'
 
 interface TaskCardProps {
   task: Task
+  /**
+   * The project's colour. Passed in rather than derived here because it is only distinct
+   * across the whole set of projects on the board — see `projectPalette`.
+   */
+  accent?: ProjectAccent
   onDragStart?: (e: React.DragEvent, taskId: string) => void
 }
 
@@ -22,9 +28,10 @@ const columnLabels: Record<string, string> = {
   done: 'Done',
 }
 
-export function TaskCard({ task, onDragStart }: TaskCardProps) {
+export function TaskCard({ task, accent, onDragStart }: TaskCardProps) {
   const [open, setOpen] = useState(false)
   const config = priorityConfig[task.priority]
+  const band = accent ?? unknownProjectAccent
 
   function handleDragStart(e: React.DragEvent) {
     onDragStart?.(e, task.id)
@@ -41,8 +48,16 @@ export function TaskCard({ task, onDragStart }: TaskCardProps) {
         draggable={Boolean(onDragStart)}
         onDragStart={handleDragStart}
         onClick={handleClick}
-        className={`glass-card p-4 cursor-pointer hover:scale-[1.02] transition-all duration-200 ${config.border}`}
+        className={`glass-card relative overflow-hidden pl-5 pr-4 py-4 cursor-pointer hover:scale-[1.02] transition-all duration-200 ${config.border}`}
       >
+        {/* The project's colour band. Every column mixes projects, so the band is what
+            makes a column scannable by project without reading a word; the project's
+            name is still written out on the filter chip and in this card's dialog,
+            because a colour alone is not a label. */}
+        <span
+          aria-hidden="true"
+          className={`absolute left-0 top-0 bottom-0 w-1.5 ${band.band}`}
+        />
         {/* The id leads the card and sits in the same place on every one of them:
             it is how a task named elsewhere — in a report, a commit, a message —
             is found in a column without opening each card in turn. */}
@@ -101,7 +116,24 @@ export function TaskCard({ task, onDragStart }: TaskCardProps) {
                 {columnLabels[task.columnId]}
               </span>
               <span className="text-xs text-dvn-text-muted font-mono">#{task.id}</span>
+              {task.projectName && (
+                <span className="text-xs px-2 py-0.5 rounded-full bg-white/10 text-dvn-text-secondary inline-flex items-center gap-1.5">
+                  <span className={`w-2 h-2 rounded-full ${band.dot}`} />
+                  {task.projectName}
+                </span>
+              )}
             </div>
+
+            {/* The age of the record, not of the reading. A board that polls every few
+                seconds looks live whatever it shows; for a project whose task file is
+                written by hand this is the only thing that says how old the claim is. */}
+            {task.updatedAt && (
+              <p className="text-xs text-dvn-text-muted">
+                Task record last updated{' '}
+                <span className="font-mono text-dvn-text-secondary">{task.updatedAt}</span>
+                {' — this is the age of the record, not a live check.'}
+              </p>
+            )}
 
             {task.description && (
               <div>

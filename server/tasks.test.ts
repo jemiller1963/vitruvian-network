@@ -131,6 +131,7 @@ describe('TaskAdapter', () => {
     expect(board.tasks.map((item) => item.id)).toEqual(['T-001', 'T-002', 'T-003'])
     expect(board.tasks[0]).toMatchObject({
       projectId: 'alpha',
+      projectName: 'alpha shown',
       title: 'title of T-001',
       columnId: 'todo',
       priority: 'medium',
@@ -139,12 +140,31 @@ describe('TaskAdapter', () => {
       assignedAgent: '',
       description: 'first criterion\nsecond criterion',
     })
+    // The board labels and groups by project from this one read, so the name on a task
+    // must be the same name the project endpoint reports for it.
+    expect(board.tasks.map((item) => item.projectName)).toEqual([
+      'alpha shown',
+      'beta shown',
+      'beta shown',
+    ])
 
     const projects = await adapter.projects()
     expect(projects.projects).toEqual([
       { id: 'alpha', displayName: 'alpha shown', status: 'active', protectedBranch: 'main', executionRepo: null, taskCount: 1 },
       { id: 'beta', displayName: 'beta shown', status: 'active', protectedBranch: 'main', executionRepo: null, taskCount: 2 },
     ])
+  })
+
+  it('falls back to the project id when the registry declares no display name', async () => {
+    const adapter = await fixture({
+      registry: ['version: 1', 'projects:', '  gamma:', '    status: active', '    protected_branch: main'].join('\n'),
+      projects: { gamma: tasksFile('gamma', [task({ task_id: 'T-009' })]) },
+    })
+
+    const board = await adapter.board()
+    expect(board.errors).toEqual([])
+    expect(board.tasks[0]).toMatchObject({ projectId: 'gamma', projectName: 'gamma' })
+    expect((await adapter.projects()).projects[0]).toMatchObject({ displayName: 'gamma' })
   })
 
   it('derives the column from the fields Raph maintains, not from status', async () => {
